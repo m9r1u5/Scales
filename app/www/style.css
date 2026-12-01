@@ -97,3 +97,8 @@ code{background:#0f1215;padding:1px 5px;border-radius:4px}
   .key{min-height:44px}
   .lcd{min-height:150px}
 }
+
+.sub{margin:0 0 4px;font-size:16px}
+.namerow{display:flex;align-items:center;gap:10px;margin:6px 0}
+.namerow span{flex:0 0 70px;font-size:13px;color:#8b96a1}
+.namerow input{flex:1;padding:10px;border-radius:8px;border:1px solid #39424c;background:#0f1215;color:#fff;font-size:16px;user-select:text;text-transform:uppercase}

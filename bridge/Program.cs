@@ -58,6 +58,7 @@ namespace ScalesBridge
             }
             DemoMode = DemoReason != "";
 
+            Labels.Load(dir);
             int id = 0;
             var pollers = new List<SourcePoller>();
             foreach (var src in cfg.Sources) pollers.Add(new SourcePoller(src, ref id));
@@ -152,7 +153,7 @@ namespace ScalesBridge
                     {
                         string st = s.Online ? (s.Stable == false ? "moving" : "ok") : ("NO COMMS " + s.Error);
                         L(string.Format("  {0,-14}{1,5}  {2,14}  {3,14}  {4,14}  {5}",
-                            Trunc(s.Name, 14), s.Address, Fmt(s.Gross, s.Dp, s.Unit), Fmt(s.Net, s.Dp, s.Unit), Fmt(s.Tare, s.Dp, s.Unit), st));
+                            Trunc(Labels.Get(s.Id, s.Name), 14), s.Address, Fmt(s.Gross, s.Dp, s.Unit), Fmt(s.Net, s.Dp, s.Unit), Fmt(s.Tare, s.Dp, s.Unit), st));
                     }
                 }
                 L("");

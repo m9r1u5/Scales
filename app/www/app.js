@@ -245,6 +245,7 @@
     { name: 'VAT 3', cap: 10000, w: 0, rate: 0, tare: 0 }
   ];
   function demoTick() {
+    const lab = store.get('labels', {});
     scales = demoVats.map((v, i) => {
       v.w += v.rate * (POLL_MS / 1000) + (Math.random() - 0.5) * 2;
       if (v.w > v.cap * 0.95 || v.w < 0) { v.rate = -v.rate; v.w = Math.max(0, v.w); }
@@ -254,7 +255,7 @@
       v.min = v.min === undefined ? gross : Math.min(v.min, gross);
       v.max = v.max === undefined ? gross : Math.max(v.max, gross);
       return {
-        id: i, name: v.name, online: true, unit: 'kg', dp: 1,
+        id: i, name: lab[i] || v.name, defaultName: v.name, online: true, unit: 'kg', dp: 1,
         gross, net: gross - v.tare, tare: v.tare, min: v.min, max: v.max,
         stable: Math.abs(gross - prev) <= 3,
         sp: [{ n: 1, mode: 2, assign: 0, value: v.cap * 9 }, { n: 2, mode: 1, assign: 0, value: 5000 }, { n: 3, mode: 0, assign: 0, value: 0 }, { n: 4, mode: 0, assign: 0, value: 0 }]
@@ -295,7 +296,8 @@
   function openSettings() {
     $('inUrl').value = bridgeUrl; $('inDemo').checked = demo;
     $('ver').textContent = window.APP_VERSION || 'dev';
-    $('testResult').textContent = ''; $('updResult').textContent = '';
+    $('testResult').textContent = ''; $('updResult').textContent = ''; $('namesResult').textContent = '';
+    renderNames();
     $('settings').hidden = false;
   }
   $('btnSettings').onclick = openSettings;
@@ -319,6 +321,32 @@
     } catch (e) {
       $('testResult').textContent = '✖ Could not reach the bridge. Check the PC is on, the bridge is running, and the phone is on the same Wi-Fi.';
     }
+  };
+
+  // vat names
+  function renderNames() {
+    const box = $('names');
+    if (!scales.length) { box.innerHTML = '<p class="small">No vats yet – connect to the bridge or turn on Demo mode first.</p>'; return; }
+    box.innerHTML = scales.map((s) => `<label class="namerow"><span>${esc(s.defaultName || s.name)}</span>
+      <input data-id="${s.id}" maxlength="16" value="${esc(s.name !== (s.defaultName || s.name) ? s.name : '')}" placeholder="${esc(s.defaultName || s.name)}" autocomplete="off"></label>`).join('');
+  }
+  $('btnNames').onclick = async () => {
+    const out = $('namesResult');
+    const inputs = [...document.querySelectorAll('#names input')];
+    if (demo) {
+      const lab = {};
+      inputs.forEach((i) => { const v = i.value.trim().toUpperCase(); if (v) lab[i.dataset.id] = v; });
+      store.set('labels', lab); demoTick(); render(); out.textContent = '✔ Names saved.'; return;
+    }
+    out.textContent = 'Saving…';
+    try {
+      for (const i of inputs) {
+        const r = await fetch(baseUrl(bridgeUrl) + '/api/label', { method: 'POST', headers: { 'Content-Type': 'text/plain' },
+          body: JSON.stringify({ id: +i.dataset.id, name: i.value.trim().toUpperCase() }) });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+      }
+      await poll(); render(); out.textContent = '✔ Names saved on the PC – all phones will show them.';
+    } catch (e) { out.textContent = '✖ Could not save – is the bridge running?'; }
   };
 
   // update

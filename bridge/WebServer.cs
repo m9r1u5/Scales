@@ -71,6 +71,22 @@ namespace ScalesBridge
                         path = Uri.UnescapeDataString(path);
 
                         if (method == "OPTIONS") { Send(st, 204, "text/plain", new byte[0]); continue; }
+                        if (method == "POST" && path == "/api/label")
+                        {
+                            var body = ReadBody(st, head);
+                            try
+                            {
+                                using (var doc = JsonDocument.Parse(body))
+                                {
+                                    int id = doc.RootElement.GetProperty("id").GetInt32();
+                                    string name = doc.RootElement.TryGetProperty("name", out var n) ? n.GetString() : "";
+                                    Labels.Set(id, name);
+                                }
+                                Send(st, 200, "application/json", Encoding.UTF8.GetBytes("{\"ok\":true}"));
+                            }
+                            catch { Send(st, 400, "text/plain", Encoding.UTF8.GetBytes("Bad label")); }
+                            continue;
+                        }
                         if (method != "GET" && method != "HEAD") { Send(st, 405, "text/plain", Encoding.UTF8.GetBytes("Read only")); continue; }
 
                         if (path == "/api/scales") Send(st, 200, "application/json", BuildJson());
@@ -86,6 +102,17 @@ namespace ScalesBridge
                 }
             }
             catch { /* client went away */ }
+        }
+
+        static string ReadBody(NetworkStream st, string head)
+        {
+            int len = 0;
+            foreach (var line in head.Split(new[] { "\r\n" }, StringSplitOptions.None))
+                if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase)) int.TryParse(line.Substring(15).Trim(), out len);
+            len = Math.Min(len, 4096);
+            var buf = new byte[len]; int got = 0;
+            while (got < len) { int r = st.Read(buf, got, len - got); if (r <= 0) break; got += r; }
+            return Encoding.UTF8.GetString(buf, 0, got);
         }
 
         static string ReadHead(NetworkStream st)
@@ -105,13 +132,13 @@ namespace ScalesBridge
 
         static void Send(NetworkStream st, int code, string type, byte[] body)
         {
-            string reason = code == 200 ? "OK" : code == 204 ? "No Content" : code == 404 ? "Not Found" : "Error";
+            string reason = code == 200 ? "OK" : code == 204 ? "No Content" : code == 404 ? "Not Found" : code == 400 ? "Bad Request" : "Error";
             var h = "HTTP/1.1 " + code + " " + reason + "\r\n" +
                     "Content-Type: " + type + "\r\n" +
                     "Content-Length: " + body.Length + "\r\n" +
                     "Cache-Control: no-store\r\n" +
                     "Access-Control-Allow-Origin: *\r\n" +
-                    "Access-Control-Allow-Methods: GET, OPTIONS\r\n" +
+                    "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n" +
                     "Access-Control-Allow-Headers: *\r\n" +
                     "Access-Control-Allow-Private-Network: true\r\n" +
                     "Connection: keep-alive\r\n\r\n";
@@ -150,7 +177,8 @@ namespace ScalesBridge
                         {
                             w.WriteStartObject();
                             w.WriteNumber("id", s.Id);
-                            w.WriteString("name", s.Name);
+                            w.WriteString("name", Labels.Get(s.Id, s.Name));
+                            w.WriteString("defaultName", s.Name);
                             w.WriteBoolean("online", s.Online);
                             w.WriteNumber("ageMs", s.LastOk == DateTime.MinValue ? -1 : (long)(DateTime.UtcNow - s.LastOk).TotalMilliseconds);
                             w.WriteString("error", s.Error ?? "");
