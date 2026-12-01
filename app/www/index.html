@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#1b1f24">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Scales">
+<title>Scales</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="logo">⚖</span> Scales</div>
+  <div class="conn" id="conn"><span class="dot"></span><span id="connText">Connecting…</span></div>
+  <button class="iconbtn" id="btnView" title="All vats">▦</button>
+  <button class="iconbtn" id="btnSettings" title="Settings">⚙</button>
+</header>
+
+<nav class="chips" id="chips"></nav>
+
+<main id="single">
+  <section class="panel" id="panel">
+    <div class="led-window">
+      <div class="led-digits" id="ledDigits"></div>
+      <div class="led-unit" id="ledUnit">kg</div>
+    </div>
+    <div class="status-row">
+      <span class="st" id="stSP1">SP1</span>
+      <span class="st" id="stSP2">SP2</span>
+      <span class="st" id="stSP3">SP3</span>
+      <span class="st" id="stSP4">SP4</span>
+      <span class="st" id="stZero">▸0◂</span>
+      <span class="st" id="stNet">NET</span>
+      <span class="st" id="stMotion">◣◢</span>
+    </div>
+
+    <div class="lower">
+      <div class="lcd" id="lcd">
+        <div class="lcd-page" id="lcdPage"></div>
+        <div class="lcd-tabs">
+          <span data-pg="1" class="pg">PG1</span>
+          <span data-pg="2" class="pg">PG2</span>
+          <span data-pg="3" class="pg">PG3</span>
+        </div>
+      </div>
+      <div class="keys">
+        <button class="key" data-pg="1">PG1</button>
+        <button class="key" data-pg="2">PG2</button>
+        <button class="key" data-pg="3">PG3</button>
+        <button class="key" id="kGN"><b>G/N</b><small>gross/net</small></button>
+        <button class="key" id="kDisp"><b>DISP</b><small>min/max</small></button>
+        <button class="key" id="kHold"><b>HOLD</b><small>freeze</small></button>
+      </div>
+    </div>
+  </section>
+  <p class="hint" id="hint">Swipe left or right on the display to change vat.</p>
+</main>
+
+<main id="grid" hidden></main>
+
+<div class="modal" id="settings" hidden>
+  <div class="sheet">
+    <h2>Settings</h2>
+    <label>Bridge address (the PC reading the indicators)
+      <input id="inUrl" placeholder="192.168.1.20:8090" inputmode="url" autocomplete="off">
+    </label>
+    <p class="small">Example: <code>192.168.1.20:8090</code>. The address is shown in the bridge program window on the PC.</p>
+    <label class="row"><input type="checkbox" id="inDemo"> Demo mode (simulated vats, no hardware needed)</label>
+    <div class="btnrow">
+      <button id="btnTest" class="btn">Test connection</button>
+      <button id="btnSave" class="btn primary">Save</button>
+    </div>
+    <p class="small" id="testResult"></p>
+    <hr>
+    <div class="about">
+      <div>Version <b id="ver"></b></div>
+      <button id="btnUpdate" class="btn">Update</button>
+    </div>
+    <p class="small" id="updResult"></p>
+    <p class="small">Read only. This app cannot change any settings or calibration on the indicators.</p>
+    <button id="btnClose" class="btn wide">Close</button>
+  </div>
+</div>
+
+<script src="version.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

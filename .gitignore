@@ -1,0 +1,6 @@
+app/node_modules/
+app/android/
+app/ios/
+bridge/bin/
+bridge/obj/
+out/

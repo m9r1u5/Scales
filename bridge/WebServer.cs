@@ -1,0 +1,188 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+
+namespace ScalesBridge
+{
+    /// <summary>Tiny HTTP server (no admin rights needed). Serves /api/scales as JSON and the phone app itself.</summary>
+    public class WebServer
+    {
+        readonly int port;
+        readonly Func<List<ScaleState>> getScales;
+        readonly Dictionary<string, byte[]> files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        TcpListener listener;
+        public long Requests;
+
+        public WebServer(int port, Func<List<ScaleState>> getScales)
+        {
+            this.port = port;
+            this.getScales = getScales;
+            var asm = Assembly.GetExecutingAssembly();
+            foreach (var name in asm.GetManifestResourceNames())
+            {
+                var n = name.Replace('\\', '/');
+                int i = n.IndexOf("www/", StringComparison.OrdinalIgnoreCase);
+                if (i < 0) continue;
+                using (var st = asm.GetManifestResourceStream(name))
+                using (var ms = new MemoryStream()) { st.CopyTo(ms); files["/" + n.Substring(i + 4)] = ms.ToArray(); }
+            }
+        }
+
+        public void Start()
+        {
+            listener = new TcpListener(IPAddress.Any, port);
+            listener.Start();
+            var t = new Thread(() =>
+            {
+                while (true)
+                {
+                    try
+                    {
+                        var c = listener.AcceptTcpClient();
+                        ThreadPool.QueueUserWorkItem(_ => Handle(c));
+                    }
+                    catch { Thread.Sleep(100); }
+                }
+            }) { IsBackground = true, Name = "http" };
+            t.Start();
+        }
+
+        void Handle(TcpClient c)
+        {
+            try
+            {
+                using (c)
+                {
+                    c.ReceiveTimeout = 5000; c.SendTimeout = 5000;
+                    var st = c.GetStream();
+                    // keep-alive: serve several requests per connection
+                    for (int req = 0; req < 200; req++)
+                    {
+                        var head = ReadHead(st);
+                        if (head == null) return;
+                        Interlocked.Increment(ref Requests);
+                        var first = head.Split(new[] { "\r\n" }, StringSplitOptions.None)[0].Split(' ');
+                        if (first.Length < 2) return;
+                        string method = first[0].ToUpperInvariant();
+                        string path = first[1];
+                        int q = path.IndexOf('?'); if (q >= 0) path = path.Substring(0, q);
+                        path = Uri.UnescapeDataString(path);
+
+                        if (method == "OPTIONS") { Send(st, 204, "text/plain", new byte[0]); continue; }
+                        if (method != "GET" && method != "HEAD") { Send(st, 405, "text/plain", Encoding.UTF8.GetBytes("Read only")); continue; }
+
+                        if (path == "/api/scales") Send(st, 200, "application/json", BuildJson());
+                        else if (path == "/api/ping") Send(st, 200, "application/json", Encoding.UTF8.GetBytes("{\"ok\":true}"));
+                        else
+                        {
+                            if (path == "/" || path == "") path = "/index.html";
+                            byte[] body;
+                            if (files.TryGetValue(path, out body)) Send(st, 200, Mime(path), body);
+                            else Send(st, 404, "text/plain", Encoding.UTF8.GetBytes("Not found"));
+                        }
+                    }
+                }
+            }
+            catch { /* client went away */ }
+        }
+
+        static string ReadHead(NetworkStream st)
+        {
+            var sb = new StringBuilder();
+            var b = new byte[1];
+            while (sb.Length < 16384)
+            {
+                int r = st.Read(b, 0, 1);
+                if (r <= 0) return null;
+                sb.Append((char)b[0]);
+                if (sb.Length >= 4 && sb[sb.Length - 1] == '\n' && sb[sb.Length - 2] == '\r' && sb[sb.Length - 3] == '\n' && sb[sb.Length - 4] == '\r')
+                    return sb.ToString();
+            }
+            return null;
+        }
+
+        static void Send(NetworkStream st, int code, string type, byte[] body)
+        {
+            string reason = code == 200 ? "OK" : code == 204 ? "No Content" : code == 404 ? "Not Found" : "Error";
+            var h = "HTTP/1.1 " + code + " " + reason + "\r\n" +
+                    "Content-Type: " + type + "\r\n" +
+                    "Content-Length: " + body.Length + "\r\n" +
+                    "Cache-Control: no-store\r\n" +
+                    "Access-Control-Allow-Origin: *\r\n" +
+                    "Access-Control-Allow-Methods: GET, OPTIONS\r\n" +
+                    "Access-Control-Allow-Headers: *\r\n" +
+                    "Access-Control-Allow-Private-Network: true\r\n" +
+                    "Connection: keep-alive\r\n\r\n";
+            var hb = Encoding.ASCII.GetBytes(h);
+            st.Write(hb, 0, hb.Length);
+            if (body.Length > 0) st.Write(body, 0, body.Length);
+            st.Flush();
+        }
+
+        static string Mime(string p)
+        {
+            p = p.ToLowerInvariant();
+            if (p.EndsWith(".html")) return "text/html; charset=utf-8";
+            if (p.EndsWith(".js")) return "application/javascript; charset=utf-8";
+            if (p.EndsWith(".css")) return "text/css; charset=utf-8";
+            if (p.EndsWith(".json")) return "application/json";
+            if (p.EndsWith(".png")) return "image/png";
+            if (p.EndsWith(".svg")) return "image/svg+xml";
+            return "application/octet-stream";
+        }
+
+        byte[] BuildJson()
+        {
+            using (var ms = new MemoryStream())
+            {
+                using (var w = new Utf8JsonWriter(ms))
+                {
+                    w.WriteStartObject();
+                    w.WriteString("bridge", Program.Version);
+                    w.WriteNumber("time", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                    w.WriteStartArray("scales");
+                    foreach (var s in getScales())
+                    {
+                        lock (s)
+                        {
+                            w.WriteStartObject();
+                            w.WriteNumber("id", s.Id);
+                            w.WriteString("name", s.Name);
+                            w.WriteBoolean("online", s.Online);
+                            w.WriteNumber("ageMs", s.LastOk == DateTime.MinValue ? -1 : (long)(DateTime.UtcNow - s.LastOk).TotalMilliseconds);
+                            w.WriteString("error", s.Error ?? "");
+                            w.WriteString("unit", s.Unit ?? "");
+                            w.WriteNumber("dp", s.Dp);
+                            Num(w, "gross", s.Gross); Num(w, "net", s.Net); Num(w, "tare", s.Tare);
+                            Num(w, "min", s.Min); Num(w, "max", s.Max);
+                            if (s.Stable.HasValue) w.WriteBoolean("stable", s.Stable.Value); else w.WriteNull("stable");
+                            w.WriteNumber("motionBand", s.MotionBand);
+                            w.WriteStartArray("sp");
+                            foreach (var p in s.Sp)
+                            {
+                                w.WriteStartObject();
+                                w.WriteNumber("n", p.N); w.WriteNumber("mode", p.Mode); w.WriteNumber("assign", p.Assign);
+                                w.WriteNumber("logic", p.Logic); w.WriteNumber("value", p.Value);
+                                w.WriteEndObject();
+                            }
+                            w.WriteEndArray();
+                            w.WriteString("model", s.Model ?? "");
+                            w.WriteString("fw", s.Firmware ?? "");
+                            w.WriteEndObject();
+                        }
+                    }
+                    w.WriteEndArray();
+                    w.WriteEndObject();
+                }
+                return ms.ToArray();
+            }
+        }
+
+        static void Num(Utf8JsonWriter w, string k, int? v)
+        {
+            if (v.HasValue) w.WriteNumber(k, v.Value); else w.WriteNull(k);
+        }
+    }
+}

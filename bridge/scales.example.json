@@ -1,0 +1,34 @@
+// Scales Bridge settings. Copy this file to scales.json next to ScalesBridge.exe and edit it.
+// Lines starting with // are notes and are ignored.
+{
+  // Port the phones connect to: http://<PC IP address>:8090
+  "httpPort": 8090,
+
+  "sources": [
+    {
+      // RS485 line through a USB-to-RS485 converter on this PC.
+      // All indicators on the same RS485 pair share one COM port; each one needs its own address (set on the indicator).
+      "name": "Blending vats",
+      "type": "serial",
+      "driver": "wall",
+      "comPort": "COM3",
+      "baud": 9600,
+      "parity": "None",
+      "dataBits": 8,
+      "stopBits": 1,
+      "scales": [
+        { "name": "VAT 1", "address": 1 },
+        { "name": "VAT 2", "address": 2 },
+        { "name": "VAT 3", "address": 3 }
+      ]
+    }
+
+    // Example: RS485-to-Ethernet converter on the network (transparent / TCP server mode)
+    // ,{ "name": "Gateway", "type": "tcp-rtu", "driver": "wall", "host": "192.168.1.60", "port": 502,
+    //    "scales": [ { "name": "VAT 4", "address": 4 } ] }
+
+    // Example: GMT-H2 indicator with its own network port (Modbus TCP)
+    // ,{ "name": "GMT", "type": "modbus-tcp", "driver": "gmt", "host": "192.168.0.100", "port": 502,
+    //    "scales": [ { "name": "VAT 5", "address": 1 } ] }
+  ]
+}
