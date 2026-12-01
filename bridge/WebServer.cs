@@ -33,7 +33,12 @@ namespace ScalesBridge
         public void Start()
         {
             listener = new TcpListener(IPAddress.Any, port);
-            listener.Start();
+            // after an update the old copy may still be letting go of the port: retry for a few seconds
+            for (int i = 0; ; i++)
+            {
+                try { listener.Start(); break; }
+                catch (SocketException) { if (i >= 20) throw; Thread.Sleep(500); }
+            }
             var t = new Thread(() =>
             {
                 while (true)
@@ -48,6 +53,8 @@ namespace ScalesBridge
             }) { IsBackground = true, Name = "http" };
             t.Start();
         }
+
+        public void Stop() { try { listener.Stop(); } catch { } }
 
         void Handle(TcpClient c)
         {
@@ -71,6 +78,13 @@ namespace ScalesBridge
                         path = Uri.UnescapeDataString(path);
 
                         if (method == "OPTIONS") { Send(st, 204, "text/plain", new byte[0]); continue; }
+                        if (method == "POST" && path == "/api/update")
+                        {
+                            ReadBody(st, head);
+                            var r = Updater.Start();
+                            Send(st, 200, "application/json", Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new Dictionary<string, string> { { "result", r }, { "status", Updater.Status }, { "version", Program.Version } })));
+                            continue;
+                        }
                         if (method == "POST" && path == "/api/label")
                         {
                             var body = ReadBody(st, head);
@@ -169,6 +183,7 @@ namespace ScalesBridge
                     w.WriteStartObject();
                     w.WriteString("bridge", Program.Version);
                     w.WriteBoolean("demo", Program.DemoMode);
+                    w.WriteString("updateStatus", Updater.Status);
                     w.WriteNumber("time", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
                     w.WriteStartArray("scales");
                     foreach (var s in getScales())

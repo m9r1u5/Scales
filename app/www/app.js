@@ -242,7 +242,10 @@
   const demoVats = [
     { name: 'VAT 1', cap: 20000, w: 4200, rate: 35, tare: 0 },
     { name: 'VAT 2', cap: 15000, w: 11800, rate: -22, tare: 0 },
-    { name: 'VAT 3', cap: 10000, w: 0, rate: 0, tare: 0 }
+    { name: 'VAT 3', cap: 10000, w: 0, rate: 0, tare: 0 },
+    { name: 'VAT 4', cap: 20000, w: 9600, rate: 28, tare: 0 },
+    { name: 'VAT 5', cap: 15000, w: 3100, rate: -15, tare: 0 },
+    { name: 'VAT 6', cap: 10000, w: 7400, rate: 12, tare: 0 }
   ];
   function demoTick() {
     const lab = store.get('labels', {});
@@ -352,6 +355,27 @@
   // update
   $('btnUpdate').onclick = async () => {
     const out = $('updResult');
+    if (!isNative && servedByBridge) {
+      out.textContent = 'Checking for updates…';
+      try {
+        const r = await fetch('/api/update', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: '{}' });
+        const j = await r.json();
+        if (j.result === 'latest') { out.textContent = 'You have the latest version (' + j.version + ').'; return; }
+        if (j.result !== 'updating') { out.textContent = '✖ ' + (j.status || j.result); return; }
+        const from = j.version; const until = Date.now() + 180000;
+        const wait = async () => {
+          try {
+            const s = await fetchJson('/api/scales', 2000);
+            if (s.bridge && s.bridge !== from) { out.textContent = '✔ Updated to ' + s.bridge + '. Reloading…'; setTimeout(() => location.reload(), 800); return; }
+            out.textContent = s.updateStatus || 'Updating…';
+            if (/failed/i.test(s.updateStatus || '')) return;
+          } catch (e) { out.textContent = 'Restarting…'; }
+          if (Date.now() < until) setTimeout(wait, 1500); else out.textContent = 'Update is taking long – check the PC program window.';
+        };
+        setTimeout(wait, 1500);
+      } catch (e) { out.textContent = '✖ Could not reach the PC program.'; }
+      return;
+    }
     if (!isNative) {
       out.textContent = 'Reloading latest version…';
       try { if ('serviceWorker' in navigator) { const r = await navigator.serviceWorker.getRegistration(); if (r) await r.update(); } } catch (e) {}

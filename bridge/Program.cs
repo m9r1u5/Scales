@@ -58,6 +58,7 @@ namespace ScalesBridge
             }
             DemoMode = DemoReason != "";
 
+            Updater.CleanupOld();
             Labels.Load(dir);
             int id = 0;
             var pollers = new List<SourcePoller>();
@@ -74,6 +75,7 @@ namespace ScalesBridge
                 return 1;
             }
             foreach (var p in pollers) p.Start();
+            Updater.BeforeRestart = () => { foreach (var p in pollers) p.Stop(); web.Stop(); Thread.Sleep(500); };
 
             // Open the indicator screen on this PC
             if (!args.Any(a => a.Equals("--no-browser", StringComparison.OrdinalIgnoreCase)))
@@ -90,7 +92,12 @@ namespace ScalesBridge
                 Thread.Sleep(500);
                 try
                 {
-                    if (Console.KeyAvailable && Console.ReadKey(true).Key == ConsoleKey.Q) break;
+                    if (Console.KeyAvailable)
+                    {
+                        var k = Console.ReadKey(true).Key;
+                        if (k == ConsoleKey.Q) break;
+                        if (k == ConsoleKey.U) { var u = Updater.Start(); }
+                    }
                 }
                 catch { }
             }
@@ -159,7 +166,8 @@ namespace ScalesBridge
                 L("");
             }
             L("Requests from phones: " + web.Requests + "      COM ports: " + PortList());
-            L("Press Q to stop.");
+            if (Updater.Status != "") L("Update: " + Updater.Status);
+            L("Press U to update, Q to stop.");
             for (int i = 0; i < 3; i++) L("");
             try { Console.SetCursorPosition(0, 0); } catch { }
             Console.Write(sb.ToString());

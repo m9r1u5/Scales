@@ -264,7 +264,7 @@ namespace ScalesBridge
         void DemoTick(ScaleState s)
         {
             double[] v;
-            if (!demo.TryGetValue(s.Id, out v)) { v = new double[] { 2000 + s.Id * 4000, s.Id % 2 == 0 ? 30 : -20 }; demo[s.Id] = v; }
+            if (!demo.TryGetValue(s.Id, out v)) { v = new double[] { 1500 + (s.Id * 2900) % 16000, s.Id % 2 == 0 ? 25 + s.Id * 3 : -(15 + s.Id * 2) }; demo[s.Id] = v; }
             v[0] += v[1] * 0.2 + (rnd.NextDouble() - 0.5) * 1.5;
             if (v[0] > 18000 || v[0] < 0) { v[1] = -v[1]; v[0] = Math.Max(0, v[0]); }
             lock (s)

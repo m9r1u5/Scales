@@ -48,7 +48,11 @@ namespace ScalesBridge
                 Scales = new List<ScaleConfig>
                 {
                     new ScaleConfig { Name = "VAT 1", Address = 1 },
-                    new ScaleConfig { Name = "VAT 2", Address = 2 }
+                    new ScaleConfig { Name = "VAT 2", Address = 2 },
+                    new ScaleConfig { Name = "VAT 3", Address = 3 },
+                    new ScaleConfig { Name = "VAT 4", Address = 4 },
+                    new ScaleConfig { Name = "VAT 5", Address = 5 },
+                    new ScaleConfig { Name = "VAT 6", Address = 6 }
                 }
             });
             return c;
@@ -65,7 +69,10 @@ namespace ScalesBridge
                 {
                     new ScaleConfig { Name = "VAT 1", Address = 1 },
                     new ScaleConfig { Name = "VAT 2", Address = 2 },
-                    new ScaleConfig { Name = "VAT 3", Address = 3 }
+                    new ScaleConfig { Name = "VAT 3", Address = 3 },
+                    new ScaleConfig { Name = "VAT 4", Address = 4 },
+                    new ScaleConfig { Name = "VAT 5", Address = 5 },
+                    new ScaleConfig { Name = "VAT 6", Address = 6 }
                 }
             });
             return c;

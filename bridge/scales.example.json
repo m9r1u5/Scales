@@ -19,16 +19,19 @@
       "scales": [
         { "name": "VAT 1", "address": 1 },
         { "name": "VAT 2", "address": 2 },
-        { "name": "VAT 3", "address": 3 }
+        { "name": "VAT 3", "address": 3 },
+        { "name": "VAT 4", "address": 4 },
+        { "name": "VAT 5", "address": 5 },
+        { "name": "VAT 6", "address": 6 }
       ]
     }
 
     // Example: RS485-to-Ethernet converter on the network (transparent / TCP server mode)
     // ,{ "name": "Gateway", "type": "tcp-rtu", "driver": "wall", "host": "192.168.1.60", "port": 502,
-    //    "scales": [ { "name": "VAT 4", "address": 4 } ] }
+    //    "scales": [ { "name": "VAT 7", "address": 7 } ] }
 
     // Example: GMT-H2 indicator with its own network port (Modbus TCP)
     // ,{ "name": "GMT", "type": "modbus-tcp", "driver": "gmt", "host": "192.168.0.100", "port": 502,
-    //    "scales": [ { "name": "VAT 5", "address": 1 } ] }
+    //    "scales": [ { "name": "VAT 8", "address": 1 } ] }
   ]
 }
