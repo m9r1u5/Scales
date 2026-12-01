@@ -11,6 +11,14 @@ namespace ScalesBridge
         public static string Version =
             (Assembly.GetExecutingAssembly().GetName().Version ?? new Version(1, 0, 0)).ToString(3);
 
+        public static bool DemoMode;
+        public static string DemoReason = "";
+
+        static string[] SafePorts()
+        {
+            try { return SerialPort.GetPortNames(); } catch { return new string[0]; }
+        }
+
         public static int Main(string[] args)
         {
             try { Console.Title = "Scales Bridge " + Version; Console.OutputEncoding = Encoding.UTF8; } catch { }
@@ -20,23 +28,14 @@ namespace ScalesBridge
             bool demo = args.Any(a => a.Equals("--demo", StringComparison.OrdinalIgnoreCase));
 
             BridgeConfig cfg;
-            if (demo) cfg = BridgeConfig.Demo();
+            if (demo || !File.Exists(cfgPath))
+            {
+                // No settings yet (or --demo): show simulated vats straight away. Nothing to set up.
+                cfg = BridgeConfig.Demo();
+                DemoReason = demo ? "started with --demo" : "no settings yet (scales.json not found)";
+            }
             else
             {
-                if (!File.Exists(cfgPath))
-                {
-                    BridgeConfig.Example().Save(cfgPath);
-                    Console.WriteLine("First run: created " + cfgPath);
-                    Console.WriteLine();
-                    Console.WriteLine("Edit scales.json (Notepad) to set the COM port and the address of each vat indicator,");
-                    Console.WriteLine("then start this program again. COM ports on this PC: " + PortList());
-                    Console.WriteLine();
-                    Console.WriteLine("Tip: run 'ScalesBridge.exe --demo' to try the phone app without any hardware.");
-                    Console.WriteLine();
-                    Console.WriteLine("Press any key to close.");
-                    try { Console.ReadKey(true); } catch { }
-                    return 0;
-                }
                 try { cfg = BridgeConfig.Load(cfgPath); }
                 catch (Exception e)
                 {
@@ -45,7 +44,19 @@ namespace ScalesBridge
                     try { Console.ReadKey(true); } catch { }
                     return 1;
                 }
+                // A COM port that doesn't exist on this PC (converter not plugged in yet): simulate those vats.
+                var ports = new HashSet<string>(SafePorts(), StringComparer.OrdinalIgnoreCase);
+                foreach (var src in cfg.Sources)
+                {
+                    if (string.Equals(src.Type, "serial", StringComparison.OrdinalIgnoreCase) && !ports.Contains(src.ComPort ?? ""))
+                    {
+                        DemoReason = (DemoReason == "" ? "" : DemoReason + ", ") + (src.ComPort ?? "COM port") + " not found on this PC";
+                        src.Type = "demo";
+                    }
+                }
+                if (cfg.Sources.Count == 0) { cfg = BridgeConfig.Demo(); DemoReason = "no vats set up yet"; }
             }
+            DemoMode = DemoReason != "";
 
             int id = 0;
             var pollers = new List<SourcePoller>();
@@ -62,6 +73,13 @@ namespace ScalesBridge
                 return 1;
             }
             foreach (var p in pollers) p.Start();
+
+            // Open the indicator screen on this PC
+            if (!args.Any(a => a.Equals("--no-browser", StringComparison.OrdinalIgnoreCase)))
+            {
+                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("http://localhost:" + cfg.HttpPort + "/") { UseShellExecute = true }); }
+                catch { }
+            }
 
             try { Console.Clear(); } catch { }
             try { Console.CursorVisible = false; } catch { }
@@ -114,6 +132,12 @@ namespace ScalesBridge
 
             L("SCALES BRIDGE " + Version + "   (read only - nothing is written to the indicators)");
             L(new string('=', Math.Min(width, 78)));
+            if (DemoMode)
+            {
+                L("DEMO MODE - simulated weights (" + DemoReason + ").");
+                L("Real vats: copy scales.example.json to scales.json, set the COM port, restart.");
+                L("");
+            }
             L("Phone app address (same Wi-Fi):");
             foreach (var ip in ipCache) L("   http://" + ip + ":" + cfg.HttpPort);
             if (ipCache.Count == 0) L("   (no network found)");

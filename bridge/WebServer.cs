@@ -141,6 +141,7 @@ namespace ScalesBridge
                 {
                     w.WriteStartObject();
                     w.WriteString("bridge", Program.Version);
+                    w.WriteBoolean("demo", Program.DemoMode);
                     w.WriteNumber("time", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
                     w.WriteStartArray("scales");
                     foreach (var s in getScales())

@@ -30,6 +30,7 @@
   let gridView = false;
   let lastOk = 0;
   let lastErr = '';
+  let bridgeDemo = false;   // bridge is simulating (no indicators connected yet)
 
   // ---------- seven segment display ----------
   const SEG = { // a b c d e f g
@@ -201,6 +202,7 @@
     c.className = 'conn';
     if (demo) { c.classList.add('demo'); $('connText').textContent = 'Demo'; }
     else if (!bridgeUrl) { c.classList.add('bad'); $('connText').textContent = 'Not set up'; }
+    else if (Date.now() - lastOk < STALE_MS && bridgeDemo) { c.classList.add('demo'); $('connText').textContent = 'Demo (PC)'; }
     else if (Date.now() - lastOk < STALE_MS) { c.classList.add('ok'); $('connText').textContent = 'Live'; }
     else { c.classList.add('bad'); $('connText').textContent = 'Offline'; }
   }
@@ -229,6 +231,7 @@
     try {
       const j = await fetchJson(baseUrl(bridgeUrl) + '/api/scales', 2000);
       scales = j.scales || [];
+      bridgeDemo = !!j.demo;
       lastOk = Date.now(); lastErr = '';
     } catch (e) {
       lastErr = e.name === 'AbortError' ? 'Bridge not answering' : (e.message || 'Bridge error');
