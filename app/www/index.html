@@ -77,6 +77,42 @@
     </div>
     <p class="small" id="testResult"></p>
     <hr>
+    <div id="connBox" hidden>
+      <h3 class="sub">Connection</h3>
+      <p class="small" id="connRunning"></p>
+      <label>Protocol
+        <select id="cfType">
+          <option value="serial">Modbus RTU – RS485 (COM port)</option>
+          <option value="modbus-tcp">Modbus TCP (network)</option>
+          <option value="tcp-rtu">Modbus RTU over TCP (RS485-to-Ethernet, transparent)</option>
+          <option value="demo">Demo (no hardware)</option>
+        </select>
+      </label>
+      <label class="cf-hw">Indicator type
+        <select id="cfDriver">
+          <option value="wall">Wall mount RS485 indicator</option>
+          <option value="gmt">GMT-H2</option>
+        </select>
+      </label>
+      <div class="cf-serial grid2">
+        <label>COM port <select id="cfCom"></select></label>
+        <label>Baud <select id="cfBaud"><option>2400</option><option>4800</option><option selected>9600</option><option>19200</option><option>38400</option><option>57600</option><option>115200</option></select></label>
+        <label>Parity <select id="cfParity"><option>None</option><option>Even</option><option>Odd</option></select></label>
+        <label>Data / stop bits <select id="cfBits"><option value="8,1">8 / 1</option><option value="8,2">8 / 2</option><option value="7,1">7 / 1</option></select></label>
+      </div>
+      <div class="cf-tcp grid2">
+        <label>IP address <input id="cfHost" placeholder="192.168.0.100" inputmode="decimal" autocomplete="off"></label>
+        <label>Port <input id="cfPort" placeholder="502" inputmode="numeric" autocomplete="off"></label>
+      </div>
+      <div class="cf-hw">
+        <p class="small" id="cfAddrHelp">Address of each indicator (1–247). With Modbus TCP this is the Unit ID.</p>
+        <div id="cfVats"></div>
+        <button id="cfAdd" class="btn wide">+ Add vat</button>
+      </div>
+      <button id="cfSave" class="btn primary wide">Save connection</button>
+      <p class="small" id="cfResult"></p>
+      <hr>
+    </div>
     <h3 class="sub">Vat names</h3>
     <p class="small">Give each vat your own label, e.g. B1. Leave empty to go back to the original name.</p>
     <div id="names"></div>

@@ -301,6 +301,7 @@
     $('ver').textContent = window.APP_VERSION || 'dev';
     $('testResult').textContent = ''; $('updResult').textContent = ''; $('namesResult').textContent = '';
     renderNames();
+    loadConn();
     $('settings').hidden = false;
   }
   $('btnSettings').onclick = openSettings;
@@ -324,6 +325,71 @@
     } catch (e) {
       $('testResult').textContent = '✖ Could not reach the bridge. Check the PC is on, the bridge is running, and the phone is on the same Wi-Fi.';
     }
+  };
+
+  // connection settings (stored on the PC running the bridge)
+  let cfVats = [];
+  function showConnFields() {
+    const t = $('cfType').value;
+    document.querySelectorAll('.cf-serial').forEach((e) => { e.hidden = t !== 'serial'; });
+    document.querySelectorAll('.cf-tcp').forEach((e) => { e.hidden = !(t === 'modbus-tcp' || t === 'tcp-rtu'); });
+    document.querySelectorAll('.cf-hw').forEach((e) => { e.hidden = t === 'demo'; });
+    $('cfAddrHelp').textContent = t === 'modbus-tcp' ? 'Unit ID of each indicator (the RS485 address behind a Modbus TCP gateway, 1–247).' : 'Address of each indicator (1–247), as set on the indicator.';
+  }
+  function renderVatRows(lock) {
+    $('cfVats').innerHTML = cfVats.map((a, i) => `<div class="vatrow"><span>VAT ${i + 1}</span>
+      <input data-i="${i}" value="${a}" inputmode="numeric" maxlength="3" ${lock ? 'disabled' : ''}>
+      <button data-del="${i}" ${lock || cfVats.length < 2 ? 'disabled' : ''}>✕</button></div>`).join('');
+  }
+  $('cfVats').addEventListener('input', (e) => { if (e.target.dataset.i !== undefined) cfVats[+e.target.dataset.i] = e.target.value.replace(/\D/g, ''); });
+  $('cfVats').addEventListener('click', (e) => { const d = e.target.dataset.del; if (d !== undefined) { cfVats.splice(+d, 1); renderVatRows(false); } });
+  $('cfAdd').onclick = () => { const last = +cfVats[cfVats.length - 1] || 0; cfVats.push(String(Math.min(247, last + 1))); renderVatRows(false); };
+  $('cfType').onchange = showConnFields;
+  async function loadConn() {
+    const box = $('connBox');
+    box.hidden = true;
+    if (demo || !bridgeUrl) return;
+    try {
+      const j = await fetchJson(baseUrl(bridgeUrl) + '/api/config', 3000);
+      const src = j.source || {};
+      $('connRunning').textContent = 'Now: ' + (j.running || '');
+      $('cfType').value = src.type || 'serial';
+      $('cfDriver').value = src.driver || 'wall';
+      const ports = [...new Set([...(j.comPorts || []), src.comPort].filter(Boolean))];
+      $('cfCom').innerHTML = ports.map((p) => `<option ${p === src.comPort ? 'selected' : ''}>${esc(p)}</option>`).join('') || '<option value="">No COM ports found</option>';
+      $('cfBaud').value = String(src.baud || 9600);
+      $('cfParity').value = src.parity || 'None';
+      $('cfBits').value = `${src.dataBits || 8},${src.stopBits || 1}`;
+      $('cfHost').value = src.host || '';
+      $('cfPort').value = String(src.port || 502);
+      cfVats = (src.scales || []).map((x) => String(x.address));
+      if (!cfVats.length) cfVats = ['1'];
+      const lock = !j.canEdit;
+      box.querySelectorAll('select,input').forEach((e) => { e.disabled = lock; });
+      $('cfAdd').disabled = lock; $('cfSave').hidden = lock;
+      renderVatRows(lock);
+      $('cfResult').textContent = lock ? 'To change the connection, open Settings on the PC that runs the bridge.' : '';
+      showConnFields();
+      box.hidden = false;
+    } catch (e) { /* older bridge or not reachable */ }
+  }
+  $('cfSave').onclick = async () => {
+    const out = $('cfResult');
+    const bits = $('cfBits').value.split(',');
+    const body = {
+      type: $('cfType').value, driver: $('cfDriver').value,
+      comPort: $('cfCom').value, baud: +$('cfBaud').value, parity: $('cfParity').value, dataBits: +bits[0], stopBits: +bits[1],
+      host: $('cfHost').value.trim(), port: +$('cfPort').value || 502,
+      scales: cfVats.map((a) => ({ address: +a || 0 }))
+    };
+    if (body.type !== 'demo' && body.scales.some((x) => x.address < 1 || x.address > 247)) { out.textContent = '✖ Every vat needs an address from 1 to 247.'; return; }
+    out.textContent = 'Saving…';
+    try {
+      const r = await fetch(baseUrl(bridgeUrl) + '/api/config', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(body) });
+      const j = await r.json();
+      out.textContent = (j.ok ? '✔ ' : '✖ ') + j.message;
+      if (j.ok) { scales = []; selected = 0; setTimeout(() => { poll().then(() => { render(); renderNames(); loadConn().then(() => { out.textContent = '✔ ' + j.message; }); }); }, 1200); }
+    } catch (e) { out.textContent = '✖ Could not reach the PC program.'; }
   };
 
   // vat names

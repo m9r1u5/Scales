@@ -38,6 +38,18 @@ If the RS485 port is already used for something else (e.g. a big remote display)
 
 ## 3. Run the bridge on the PC
 
+Double‑click **ScalesBridge.exe**. With nothing set up it runs in demo mode and opens the screen in your browser.
+Then open ⚙ **Settings → Connection** on the PC and choose the protocol:
+
+* **Modbus RTU – RS485 (COM port)**: USB‑to‑RS485 converter on the PC
+* **Modbus TCP (network)**: an indicator with a network port, or a Modbus TCP‑to‑RTU gateway (Unit ID = indicator address)
+* **Modbus RTU over TCP**: RS485‑to‑Ethernet converter in transparent mode
+* **Demo**: simulated vats
+
+Add one row per vat with its address and press **Save connection**. It starts reading straight away, no restart needed. Connection settings can only be changed on the PC itself, not from phones.
+
+### Setting it up by hand (optional)
+
 1. Download **ScalesBridge.exe** and **scales.example.json** from the [latest release](../../releases/latest).
 2. Put them in a folder, e.g. `C:\Scales`. Rename `scales.example.json` to `scales.json`.
 3. Open `scales.json` in Notepad: set the **COM port** (Device Manager → Ports) and the **name and address** of every vat.

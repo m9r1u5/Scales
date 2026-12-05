@@ -78,6 +78,25 @@ namespace ScalesBridge
                         path = Uri.UnescapeDataString(path);
 
                         if (method == "OPTIONS") { Send(st, 204, "text/plain", new byte[0]); continue; }
+                        bool local = c.Client.RemoteEndPoint is IPEndPoint rep && IPAddress.IsLoopback(rep.Address);
+                        if (method == "GET" && path == "/api/config")
+                        {
+                            Send(st, 200, "application/json", ConfigJson(local));
+                            continue;
+                        }
+                        if (method == "POST" && path == "/api/config")
+                        {
+                            var body = ReadBody(st, head);
+                            string msg; int code = 200;
+                            if (!local) { code = 403; msg = "Connection settings can only be changed on the PC running the bridge."; }
+                            else
+                            {
+                                try { msg = SaveConfig(body); }
+                                catch (Exception ex) { code = 400; msg = ex.Message; }
+                            }
+                            Send(st, code, "application/json", JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, object> { { "ok", code == 200 }, { "message", msg } }));
+                            continue;
+                        }
                         if (method == "POST" && path == "/api/update")
                         {
                             ReadBody(st, head);
@@ -116,6 +135,62 @@ namespace ScalesBridge
                 }
             }
             catch { /* client went away */ }
+        }
+
+        static readonly JsonSerializerOptions CfgOpts = new JsonSerializerOptions { PropertyNameCaseInsensitive = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+
+        static byte[] ConfigJson(bool local)
+        {
+            var saved = Program.SavedConfig();
+            var src = saved != null && saved.Sources.Count > 0 ? saved.Sources[0] : null;
+            if (src == null)
+            {
+                var ports = Program.ComPorts();
+                src = new SourceConfig { Name = "Vats", Type = "demo", ComPort = ports.Length > 0 ? ports[0] : "COM3", Scales = new List<ScaleConfig>() };
+                for (int i = 1; i <= 6; i++) src.Scales.Add(new ScaleConfig { Name = "VAT " + i, Address = i });
+            }
+            var d = new Dictionary<string, object>
+            {
+                { "canEdit", local },
+                { "comPorts", Program.ComPorts() },
+                { "source", src },
+                { "running", Program.DemoMode ? "Demo mode (" + Program.DemoReason + ")" : "Reading the indicators" }
+            };
+            return JsonSerializer.SerializeToUtf8Bytes(d, CfgOpts);
+        }
+
+        static string SaveConfig(string body)
+        {
+            var src = JsonSerializer.Deserialize<SourceConfig>(body, CfgOpts);
+            if (src == null) throw new Exception("No settings received");
+            var type = (src.Type ?? "").ToLowerInvariant();
+            if (type != "serial" && type != "modbus-tcp" && type != "tcp-rtu" && type != "demo") throw new Exception("Unknown connection type");
+            src.Type = type;
+            src.Driver = string.Equals(src.Driver, "gmt", StringComparison.OrdinalIgnoreCase) ? "gmt" : "wall";
+            if (type == "serial" && string.IsNullOrWhiteSpace(src.ComPort)) throw new Exception("Choose a COM port");
+            if ((type == "modbus-tcp" || type == "tcp-rtu"))
+            {
+                if (string.IsNullOrWhiteSpace(src.Host)) throw new Exception("Enter the IP address of the Modbus TCP device");
+                src.Host = src.Host.Trim();
+                if (src.Port <= 0 || src.Port > 65535) src.Port = 502;
+            }
+            if (src.Scales == null || src.Scales.Count == 0) throw new Exception("Add at least one vat");
+            if (src.Scales.Count > 32) throw new Exception("Maximum 32 vats");
+            for (int i = 0; i < src.Scales.Count; i++)
+            {
+                var a = src.Scales[i].Address;
+                if (a < 0 || a > 247) throw new Exception("VAT " + (i + 1) + ": address must be 1 to 247");
+                src.Scales[i].Name = "VAT " + (i + 1);
+            }
+            if (src.TimeoutMs < 100 || src.TimeoutMs > 5000) src.TimeoutMs = type == "serial" ? 400 : 1000;
+            src.Name = "Vats";
+
+            var saved = Program.SavedConfig() ?? new BridgeConfig();
+            var cfg = new BridgeConfig { HttpPort = saved.HttpPort > 0 ? saved.HttpPort : 8090 };
+            cfg.Sources.Add(src);
+            foreach (var extra in saved.Sources.Skip(1)) cfg.Sources.Add(extra); // keep any extra lines set up by hand
+            cfg.Save(Program.ConfigPath);
+            return "Saved. " + Program.Reload(false) + ".";
         }
 
         static string ReadBody(NetworkStream st, string head)

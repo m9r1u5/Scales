@@ -69,6 +69,7 @@ namespace ScalesBridge
         }
 
         public void Stop() { running = false; }
+        public void Join(int ms) { try { thread?.Join(ms); } catch { } }
 
         IModbus MakeBus()
         {

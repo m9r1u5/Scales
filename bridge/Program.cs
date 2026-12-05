@@ -19,68 +19,95 @@ namespace ScalesBridge
             try { return SerialPort.GetPortNames(); } catch { return new string[0]; }
         }
 
+        public static string ConfigPath;
+        public static int HttpPort = 8090;
+        public static volatile List<SourcePoller> Pollers = new List<SourcePoller>();
+        public static volatile List<ScaleState> All = new List<ScaleState>();
+        public static string ConnectionNote = "";
+        static readonly object reloadLock = new object();
+        static volatile bool clearScreen;
+
+        /// <summary>Settings as saved by the user (what the Connection screen shows). Null = none saved yet.</summary>
+        public static BridgeConfig SavedConfig()
+        {
+            try { return File.Exists(ConfigPath) ? BridgeConfig.Load(ConfigPath) : null; } catch { return null; }
+        }
+
+        /// <summary>Build the readers from scales.json (or demo) and swap them in. Safe to call while running.</summary>
+        public static string Reload(bool forceDemo)
+        {
+            lock (reloadLock)
+            {
+                string reason = "";
+                BridgeConfig cfg = null;
+                if (forceDemo) { cfg = BridgeConfig.Demo(); reason = "started with --demo"; }
+                else if (!File.Exists(ConfigPath)) { cfg = BridgeConfig.Demo(); reason = "no connection set up yet"; }
+                else
+                {
+                    try { cfg = BridgeConfig.Load(ConfigPath); }
+                    catch (Exception e) { cfg = BridgeConfig.Demo(); reason = "scales.json has a mistake: " + e.Message; }
+                    var ports = new HashSet<string>(SafePorts(), StringComparer.OrdinalIgnoreCase);
+                    foreach (var src in cfg.Sources)
+                    {
+                        if (string.Equals(src.Type, "demo", StringComparison.OrdinalIgnoreCase))
+                            reason = (reason == "" ? "" : reason + ", ") + "Demo selected in Connection settings";
+                        else if (string.Equals(src.Type, "serial", StringComparison.OrdinalIgnoreCase) && !ports.Contains(src.ComPort ?? ""))
+                        {
+                            // A COM port that doesn't exist on this PC (converter not plugged in yet): simulate those vats.
+                            reason = (reason == "" ? "" : reason + ", ") + (src.ComPort ?? "COM port") + " not found on this PC";
+                            src.Type = "demo";
+                        }
+                    }
+                    if (cfg.Sources.Count == 0 || cfg.Sources.All(x => x.Scales.Count == 0)) { cfg = BridgeConfig.Demo(); reason = "no vats set up yet"; }
+                }
+
+                var old = Pollers;
+                foreach (var p in old) p.Stop();
+                foreach (var p in old) p.Join(3000);
+
+                int id = 0;
+                var pollers = new List<SourcePoller>();
+                foreach (var src in cfg.Sources) pollers.Add(new SourcePoller(src, ref id));
+                All = pollers.SelectMany(p => p.Scales).ToList();
+                Pollers = pollers;
+                DemoReason = reason;
+                DemoMode = reason != "";
+                foreach (var p in pollers) p.Start();
+                clearScreen = true;
+                return DemoMode ? "Running in demo mode (" + reason + ")" : "Connected using the new settings";
+            }
+        }
+
         public static int Main(string[] args)
         {
             try { Console.Title = "Scales Bridge " + Version; Console.OutputEncoding = Encoding.UTF8; } catch { }
 
             string dir = AppContext.BaseDirectory;
-            string cfgPath = Path.Combine(dir, "scales.json");
+            ConfigPath = Path.Combine(dir, "scales.json");
             bool demo = args.Any(a => a.Equals("--demo", StringComparison.OrdinalIgnoreCase));
 
-            BridgeConfig cfg;
-            if (demo || !File.Exists(cfgPath))
-            {
-                // No settings yet (or --demo): show simulated vats straight away. Nothing to set up.
-                cfg = BridgeConfig.Demo();
-                DemoReason = demo ? "started with --demo" : "no settings yet (scales.json not found)";
-            }
-            else
-            {
-                try { cfg = BridgeConfig.Load(cfgPath); }
-                catch (Exception e)
-                {
-                    Console.WriteLine("scales.json has a mistake in it: " + e.Message);
-                    Console.WriteLine("Press any key to close.");
-                    try { Console.ReadKey(true); } catch { }
-                    return 1;
-                }
-                // A COM port that doesn't exist on this PC (converter not plugged in yet): simulate those vats.
-                var ports = new HashSet<string>(SafePorts(), StringComparer.OrdinalIgnoreCase);
-                foreach (var src in cfg.Sources)
-                {
-                    if (string.Equals(src.Type, "serial", StringComparison.OrdinalIgnoreCase) && !ports.Contains(src.ComPort ?? ""))
-                    {
-                        DemoReason = (DemoReason == "" ? "" : DemoReason + ", ") + (src.ComPort ?? "COM port") + " not found on this PC";
-                        src.Type = "demo";
-                    }
-                }
-                if (cfg.Sources.Count == 0) { cfg = BridgeConfig.Demo(); DemoReason = "no vats set up yet"; }
-            }
-            DemoMode = DemoReason != "";
+            var saved = SavedConfig();
+            if (saved != null) HttpPort = saved.HttpPort;
 
             Updater.CleanupOld();
             Labels.Load(dir);
-            int id = 0;
-            var pollers = new List<SourcePoller>();
-            foreach (var src in cfg.Sources) pollers.Add(new SourcePoller(src, ref id));
-            var all = pollers.SelectMany(p => p.Scales).ToList();
 
-            var web = new WebServer(cfg.HttpPort, () => all);
+            var web = new WebServer(HttpPort, () => All);
             try { web.Start(); }
             catch (Exception e)
             {
-                Console.WriteLine("Cannot open port " + cfg.HttpPort + ": " + e.Message);
+                Console.WriteLine("Cannot open port " + HttpPort + ": " + e.Message);
                 Console.WriteLine("Is the bridge already running? Press any key to close.");
                 try { Console.ReadKey(true); } catch { }
                 return 1;
             }
-            foreach (var p in pollers) p.Start();
-            Updater.BeforeRestart = () => { foreach (var p in pollers) p.Stop(); web.Stop(); Thread.Sleep(500); };
+            Reload(demo);
+            Updater.BeforeRestart = () => { foreach (var p in Pollers) p.Stop(); web.Stop(); Thread.Sleep(500); };
 
             // Open the indicator screen on this PC
             if (!args.Any(a => a.Equals("--no-browser", StringComparison.OrdinalIgnoreCase)))
             {
-                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("http://localhost:" + cfg.HttpPort + "/") { UseShellExecute = true }); }
+                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("http://localhost:" + HttpPort + "/") { UseShellExecute = true }); }
                 catch { }
             }
 
@@ -88,7 +115,8 @@ namespace ScalesBridge
             try { Console.CursorVisible = false; } catch { }
             while (true)
             {
-                Draw(cfg, pollers, web);
+                if (clearScreen) { clearScreen = false; try { Console.Clear(); } catch { } }
+                Draw(Pollers, web);
                 Thread.Sleep(500);
                 try
                 {
@@ -101,9 +129,11 @@ namespace ScalesBridge
                 }
                 catch { }
             }
-            foreach (var p in pollers) p.Stop();
+            foreach (var p in Pollers) p.Stop();
             return 0;
         }
+
+        public static string[] ComPorts() { return SafePorts(); }
 
         static string PortList()
         {
@@ -130,7 +160,7 @@ namespace ScalesBridge
 
         static List<string> ipCache; static DateTime ipTime;
 
-        static void Draw(BridgeConfig cfg, List<SourcePoller> pollers, WebServer web)
+        static void Draw(List<SourcePoller> pollers, WebServer web)
         {
             if (ipCache == null || (DateTime.UtcNow - ipTime).TotalSeconds > 30) { ipCache = LocalIps(); ipTime = DateTime.UtcNow; }
             var sb = new StringBuilder();
@@ -143,11 +173,11 @@ namespace ScalesBridge
             if (DemoMode)
             {
                 L("DEMO MODE - simulated weights (" + DemoReason + ").");
-                L("Real vats: copy scales.example.json to scales.json, set the COM port, restart.");
+                L("Real vats: open Settings > Connection on the screen in your browser.");
                 L("");
             }
             L("Phone app address (same Wi-Fi):");
-            foreach (var ip in ipCache) L("   http://" + ip + ":" + cfg.HttpPort);
+            foreach (var ip in ipCache) L("   http://" + ip + ":" + HttpPort);
             if (ipCache.Count == 0) L("   (no network found)");
             L("");
             foreach (var p in pollers)
