@@ -305,8 +305,8 @@
     $('settings').hidden = false;
   }
   $('btnSettings').onclick = openSettings;
-  $('btnClose').onclick = () => { $('settings').hidden = true; };
-  $('settings').addEventListener('click', (e) => { if (e.target.id === 'settings') $('settings').hidden = true; });
+  $('btnClose').onclick = () => { $('settings').hidden = true; adminPw = ''; };
+  $('settings').addEventListener('click', (e) => { if (e.target.id === 'settings') { $('settings').hidden = true; adminPw = ''; } });
   $('btnSave').onclick = () => {
     bridgeUrl = $('inUrl').value.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
     demo = $('inDemo').checked;
@@ -336,10 +336,27 @@
     document.querySelectorAll('.cf-hw').forEach((e) => { e.hidden = t === 'demo'; });
     $('cfAddrHelp').textContent = t === 'modbus-tcp' ? 'Unit ID of each indicator (the RS485 address behind a Modbus TCP gateway, 1–247).' : 'Address of each indicator (1–247), as set on the indicator.';
   }
+  function vatStatus(i) {
+    const s = scales.find((x) => x.id === i);
+    if (!s) return '';
+    if (bridgeDemo) return `<div class="vatstat demo">Simulated (demo)</div>`;
+    if (s.online) return `<div class="vatstat ok">✔ Reading OK · ${s.reads || 0} good, ${s.fails || 0} failed</div>`;
+    return `<div class="vatstat bad">✖ ${esc(s.error || 'No reply')} · ${s.reads || 0} good, ${s.fails || 0} failed</div>`;
+  }
   function renderVatRows(lock) {
     $('cfVats').innerHTML = cfVats.map((a, i) => `<div class="vatrow"><span>VAT ${i + 1}</span>
       <input data-i="${i}" value="${a}" inputmode="numeric" maxlength="3" ${lock ? 'disabled' : ''}>
-      <button data-del="${i}" ${lock || cfVats.length < 2 ? 'disabled' : ''}>✕</button></div>`).join('');
+      <button data-del="${i}" ${lock || cfVats.length < 2 ? 'disabled' : ''}>✕</button></div><div data-st="${i}">${vatStatus(i)}</div>`).join('');
+  }
+  setInterval(() => {
+    if ($('settings').hidden || $('connBox').hidden) return;
+    document.querySelectorAll('[data-st]').forEach((e) => { const h = vatStatus(+e.dataset.st); if (e.innerHTML !== h) e.innerHTML = h; });
+  }, 1000);
+  let adminPw = '';
+  function lockConn(lock) {
+    $('cfFields').querySelectorAll('select,input,button').forEach((e) => { e.disabled = lock; });
+    $('cfSave').hidden = lock;
+    renderVatRows(lock);
   }
   $('cfVats').addEventListener('input', (e) => { if (e.target.dataset.i !== undefined) cfVats[+e.target.dataset.i] = e.target.value.replace(/\D/g, ''); });
   $('cfVats').addEventListener('click', (e) => { const d = e.target.dataset.del; if (d !== undefined) { cfVats.splice(+d, 1); renderVatRows(false); } });
@@ -364,22 +381,47 @@
       $('cfPort').value = String(src.port || 502);
       cfVats = (src.scales || []).map((x) => String(x.address));
       if (!cfVats.length) cfVats = ['1'];
-      const lock = !j.canEdit;
-      box.querySelectorAll('select,input').forEach((e) => { e.disabled = lock; });
-      $('cfAdd').disabled = lock; $('cfSave').hidden = lock;
-      renderVatRows(lock);
-      $('cfResult').textContent = lock ? 'To change the connection, open Settings on the PC that runs the bridge.' : '';
+      if (!j.canEdit && !adminPw) cfVats = cfVats.slice();
+      const lock = !j.canEdit && !adminPw;
+      lockConn(lock);
+      $('cfResult').textContent = (j.lineError ? '⚠ Line: ' + j.lineError : '');
+      // phones: admin password
+      $('cfLock').hidden = j.canEdit || !!adminPw;
+      $('cfLockMsg').textContent = j.hasPassword ? 'Enter the admin password to change the connection.' : 'No admin password set yet – set one in Settings on the PC to allow changes from phones.';
+      $('cfPw').disabled = $('cfUnlock').disabled = !j.hasPassword;
+      // PC: set the password
+      $('cfAdmin').hidden = !j.isPc;
+      $('cfAdminState').textContent = j.hasPassword ? 'A password is set. Phones can change the connection after entering it.' : 'No password yet – phones can only view the connection.';
       showConnFields();
       box.hidden = false;
     } catch (e) { /* older bridge or not reachable */ }
   }
+  $('cfUnlock').onclick = async () => {
+    const pw = $('cfPw').value; if (!pw) return;
+    $('cfLockMsg').textContent = 'Checking…';
+    try {
+      const r = await fetch(baseUrl(bridgeUrl) + '/api/unlock', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ password: pw }) });
+      const j = await r.json();
+      if (j.ok) { adminPw = pw; $('cfPw').value = ''; $('cfLock').hidden = true; lockConn(false); showConnFields(); $('cfResult').textContent = '🔓 Unlocked – changes are saved on the PC.'; }
+      else $('cfLockMsg').textContent = '✖ ' + j.message;
+    } catch (e) { $('cfLockMsg').textContent = '✖ Could not reach the PC program.'; }
+  };
+  $('cfSetPw').onclick = async () => {
+    const out = $('cfAdminResult');
+    try {
+      const r = await fetch(baseUrl(bridgeUrl) + '/api/admin-password', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ password: $('cfNewPw').value }) });
+      const j = await r.json();
+      out.textContent = (j.ok ? '✔ ' : '✖ ') + j.message;
+      if (j.ok) { $('cfNewPw').value = ''; loadConn(); }
+    } catch (e) { out.textContent = '✖ Could not reach the PC program.'; }
+  };
   $('cfSave').onclick = async () => {
     const out = $('cfResult');
     const bits = $('cfBits').value.split(',');
     const body = {
       type: $('cfType').value, driver: $('cfDriver').value,
       comPort: $('cfCom').value, baud: +$('cfBaud').value, parity: $('cfParity').value, dataBits: +bits[0], stopBits: +bits[1],
-      host: $('cfHost').value.trim(), port: +$('cfPort').value || 502,
+      host: $('cfHost').value.trim(), port: +$('cfPort').value || 502, password: adminPw,
       scales: cfVats.map((a) => ({ address: +a || 0 }))
     };
     if (body.type !== 'demo' && body.scales.some((x) => x.address < 1 || x.address > 247)) { out.textContent = '✖ Every vat needs an address from 1 to 247.'; return; }

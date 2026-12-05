@@ -91,6 +91,7 @@ namespace ScalesBridge
 
             Updater.CleanupOld();
             Labels.Load(dir);
+            Admin.Load(dir);
 
             var web = new WebServer(HttpPort, () => All);
             try { web.Start(); }

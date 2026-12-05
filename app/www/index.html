@@ -80,6 +80,14 @@
     <div id="connBox" hidden>
       <h3 class="sub">Connection</h3>
       <p class="small" id="connRunning"></p>
+      <div id="cfLock" class="lockbox" hidden>
+        <p class="small" id="cfLockMsg">Enter the admin password to change the connection.</p>
+        <div class="btnrow">
+          <input id="cfPw" type="password" placeholder="Admin password" autocomplete="off">
+          <button id="cfUnlock" class="btn primary">Unlock</button>
+        </div>
+      </div>
+      <div id="cfFields">
       <label>Protocol
         <select id="cfType">
           <option value="serial">Modbus RTU – RS485 (COM port)</option>
@@ -110,7 +118,17 @@
         <button id="cfAdd" class="btn wide">+ Add vat</button>
       </div>
       <button id="cfSave" class="btn primary wide">Save connection</button>
+      </div>
       <p class="small" id="cfResult"></p>
+      <div id="cfAdmin" hidden>
+        <h3 class="sub" style="margin-top:12px">Admin password for phones</h3>
+        <p class="small" id="cfAdminState"></p>
+        <div class="btnrow">
+          <input id="cfNewPw" type="password" placeholder="New password (min 4)" autocomplete="new-password">
+          <button id="cfSetPw" class="btn">Set</button>
+        </div>
+        <p class="small" id="cfAdminResult"></p>
+      </div>
       <hr>
     </div>
     <h3 class="sub">Vat names</h3>

@@ -111,4 +111,10 @@ code{background:#0f1215;padding:1px 5px;border-radius:4px}
 .vatrow input{flex:1;padding:10px;border-radius:8px;border:1px solid #39424c;background:#0f1215;color:#fff;font-size:16px}
 .vatrow button{flex:0 0 40px;height:40px;border-radius:8px;border:1px solid #39424c;background:#262c33}
 .sheet [disabled]{opacity:.55}
+
+
+.lockbox{background:#0f1215;border:1px solid #39424c;border-radius:10px;padding:10px;margin:8px 0}
+.btnrow input{flex:1;min-width:0;padding:11px;border-radius:8px;border:1px solid #39424c;background:#0f1215;color:#fff;font-size:16px;user-select:text}
+.vatstat{font-size:11px;margin:-2px 0 6px 74px}
+.vatstat.ok{color:#2ecc71}.vatstat.bad{color:#e74c3c}.vatstat.demo{color:#f1c40f}
 [hidden]{display:none!important}

@@ -84,17 +84,38 @@ namespace ScalesBridge
                             Send(st, 200, "application/json", ConfigJson(local));
                             continue;
                         }
+                        string ip = c.Client.RemoteEndPoint is IPEndPoint rip ? rip.Address.ToString() : "?";
+                        if (method == "POST" && path == "/api/unlock")
+                        {
+                            var why = Admin.Check(ip, JsonField(ReadBody(st, head), "password"));
+                            Send(st, 200, "application/json", JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, object> { { "ok", why == null }, { "message", why ?? "Unlocked" } }));
+                            continue;
+                        }
+                        if (method == "POST" && path == "/api/admin-password")
+                        {
+                            var body = ReadBody(st, head);
+                            string msg; bool ok = false;
+                            if (!local) msg = "The admin password can only be set on the PC.";
+                            else
+                            {
+                                try { var pw = JsonField(body, "password"); Admin.Set(pw); ok = true; msg = string.IsNullOrEmpty(pw) ? "Password removed – phones can no longer change the connection." : "Admin password saved."; }
+                                catch (Exception ex) { msg = ex.Message; }
+                            }
+                            Send(st, 200, "application/json", JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, object> { { "ok", ok }, { "message", msg } }));
+                            continue;
+                        }
                         if (method == "POST" && path == "/api/config")
                         {
                             var body = ReadBody(st, head);
-                            string msg; int code = 200;
-                            if (!local) { code = 403; msg = "Connection settings can only be changed on the PC running the bridge."; }
+                            string msg; bool ok = false;
+                            string why = local ? null : Admin.Check(ip, JsonField(body, "password"));
+                            if (why != null) msg = why;
                             else
                             {
-                                try { msg = SaveConfig(body); }
-                                catch (Exception ex) { code = 400; msg = ex.Message; }
+                                try { msg = SaveConfig(body); ok = true; }
+                                catch (Exception ex) { msg = ex.Message; }
                             }
-                            Send(st, code, "application/json", JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, object> { { "ok", code == 200 }, { "message", msg } }));
+                            Send(st, 200, "application/json", JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, object> { { "ok", ok }, { "message", msg } }));
                             continue;
                         }
                         if (method == "POST" && path == "/api/update")
@@ -152,8 +173,11 @@ namespace ScalesBridge
             var d = new Dictionary<string, object>
             {
                 { "canEdit", local },
+                { "isPc", local },
+                { "hasPassword", Admin.HasPassword },
                 { "comPorts", Program.ComPorts() },
                 { "source", src },
+                { "lineError", string.Join("; ", Program.Pollers.Select(p => p.LineError).Where(x => !string.IsNullOrEmpty(x))) },
                 { "running", Program.DemoMode ? "Demo mode (" + Program.DemoReason + ")" : "Reading the indicators" }
             };
             return JsonSerializer.SerializeToUtf8Bytes(d, CfgOpts);
@@ -191,6 +215,16 @@ namespace ScalesBridge
             foreach (var extra in saved.Sources.Skip(1)) cfg.Sources.Add(extra); // keep any extra lines set up by hand
             cfg.Save(Program.ConfigPath);
             return "Saved. " + Program.Reload(false) + ".";
+        }
+
+        static string JsonField(string body, string name)
+        {
+            try
+            {
+                using (var doc = JsonDocument.Parse(body))
+                    return doc.RootElement.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : "";
+            }
+            catch { return ""; }
         }
 
         static string ReadBody(NetworkStream st, string head)
@@ -289,6 +323,9 @@ namespace ScalesBridge
                             w.WriteEndArray();
                             w.WriteString("model", s.Model ?? "");
                             w.WriteString("fw", s.Firmware ?? "");
+                            w.WriteNumber("reads", s.Reads);
+                            w.WriteNumber("fails", s.Fails);
+                            w.WriteNumber("address", s.Address);
                             w.WriteEndObject();
                         }
                     }

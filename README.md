@@ -46,7 +46,7 @@ Then open ⚙ **Settings → Connection** on the PC and choose the protocol:
 * **Modbus RTU over TCP**: RS485‑to‑Ethernet converter in transparent mode
 * **Demo**: simulated vats
 
-Add one row per vat with its address and press **Save connection**. It starts reading straight away, no restart needed. Connection settings can only be changed on the PC itself, not from phones.
+Add one row per vat with its address and press **Save connection**. It starts reading straight away, no restart needed. To allow changes from phones (handy for fault finding in the plant), set an **Admin password for phones** in Settings on the PC. Phones then unlock the Connection section with that password. Each vat shows live status (reading OK / no reply, good and failed reads).
 
 ### Setting it up by hand (optional)
 
