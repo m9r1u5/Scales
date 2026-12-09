@@ -70,6 +70,16 @@ To start it automatically, put a shortcut to ScalesBridge.exe in `shell:startup`
 
 The phone must be on the same network as the PC (work Wi‑Fi). Viewing from mobile data is a later step.
 
+## Movements and reconciliation
+
+The PC program watches every vat. When a vat's weight rises and settles again, that is a **pumped in** movement; when it drops and settles, it is **decanted**. Every movement is saved on the PC (`data\vat1`, `data\vat2` … next to ScalesBridge.exe), with one weight reading per minute for the daily opening and closing figures.
+
+* **Movements** tab: everything pumped in and decanted, per vat or all vats, for today / yesterday / this week / this month or any dates. Tap a movement to add a note (batch number, product, where it went). Export to Excel (CSV) or PDF.
+* **Reconcile** tab: per day, week or month – opening + pumped in − decanted = expected, against the actual weight. A big variance means product moved that wasn't recorded (or the PC program was off).
+* Settings → Connection → **Movement tracking**: smallest movement, steady band and steady time.
+
+The PC program must be running to record movements; while it is off, a change is added as one movement marked "while the PC program was off".
+
 ## Building
 
 Every push to `main` runs **.github/workflows/build.yml**, which builds `Scales.apk` and `ScalesBridge.exe` and publishes them as a new release. The version number is `1.0.<build number>`.

@@ -184,3 +184,5 @@ summary{cursor:pointer;font-size:14px;font-weight:600;padding:4px 0}
 .vset .g3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:0 8px}
 .vset .g3 label{margin:6px 0 0}
 .vset input,.vset select{padding:8px;font-size:15px}
+
+.vtag{display:inline-block;background:#ff3b30;color:#fff;border-radius:6px;padding:0 6px;font-size:12px;margin-right:4px}

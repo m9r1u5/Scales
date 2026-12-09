@@ -21,6 +21,12 @@
   <button class="iconbtn" id="btnSettings" title="Settings">⚙</button>
 </header>
 
+<nav class="tabs" id="tabs">
+  <button data-tab="live" class="on">Live</button>
+  <button data-tab="moves">Movements</button>
+  <button data-tab="recon">Reconcile</button>
+</nav>
+
 <nav class="chips" id="chips"></nav>
 
 <!-- ============ ONE VAT ============ -->
@@ -54,15 +60,98 @@
   </section>
 
   <section class="card">
-    <h3>Weight – last 30 minutes <span class="small" id="chartNow"></span></h3>
-    <canvas id="chart" height="160"></canvas>
+    <h3>Today <span class="small" id="todayDate"></span></h3>
+    <div class="sumgrid" id="todayGrid"></div>
+  </section>
+
+  <section class="card">
+    <h3>Weight today <span class="small" id="chartNow"></span></h3>
+    <canvas id="chart" height="170"></canvas>
     <p class="small" id="chartNote"></p>
+  </section>
+
+  <section class="card">
+    <h3>Last movements <button class="link" data-goto="moves">All ›</button></h3>
+    <div id="recent"></div>
   </section>
   <p class="hint">Swipe the display left or right to change vat.</p>
 </main>
 
 <!-- ============ ALL VATS ============ -->
 <main id="grid" hidden></main>
+
+<!-- ============ MOVEMENTS ============ -->
+<main id="tab-moves" hidden>
+  <section class="card">
+    <div class="quick" id="mQuick">
+      <button data-q="today" class="on">Today</button>
+      <button data-q="yesterday">Yesterday</button>
+      <button data-q="week">This week</button>
+      <button data-q="month">This month</button>
+    </div>
+    <div class="grid2">
+      <label>From <input type="date" id="mFrom"></label>
+      <label>To <input type="date" id="mTo"></label>
+    </div>
+    <div class="filter">
+      <label><input type="radio" name="mKind" value="all" checked> All</label>
+      <label><input type="radio" name="mKind" value="in"> Pumped in</label>
+      <label><input type="radio" name="mKind" value="out"> Decanted</label>
+    </div>
+  </section>
+  <div class="sumline" id="mSum"></div>
+  <div id="mList"></div>
+  <p class="small center" id="mMsg"></p>
+  <div class="btnrow wrap">
+    <button class="btn" id="mCsv">Export to Excel (CSV)</button>
+    <button class="btn" id="mPdf">Print / PDF</button>
+  </div>
+  <p class="small center">Tap a movement to add a note, e.g. batch number, product or where it was decanted to.</p>
+</main>
+
+<!-- ============ RECONCILE ============ -->
+<main id="tab-recon" hidden>
+  <section class="card">
+    <div class="quick" id="rPeriod">
+      <button data-p="day" class="on">Day</button>
+      <button data-p="week">Week</button>
+      <button data-p="month">Month</button>
+    </div>
+    <div class="pager">
+      <button class="btn" id="rPrev">‹</button>
+      <div id="rLabel"></div>
+      <button class="btn" id="rNext">›</button>
+    </div>
+  </section>
+
+  <section class="card recon" id="rSummary"></section>
+  <section class="card" id="rDaysCard">
+    <h3 id="rDaysTitle">Day by day</h3>
+    <div class="tablewrap"><table class="tbl" id="rDays"></table></div>
+  </section>
+  <p class="small center" id="rMsg"></p>
+  <div class="btnrow wrap">
+    <button class="btn" id="rCsv">Export to Excel (CSV)</button>
+    <button class="btn" id="rPdf">Print / PDF</button>
+    <button class="btn" id="rShare">Share as message</button>
+  </div>
+  <p class="small center">Variance = actual closing − (opening + pumped in − decanted). Small variances are normal (temperature, small amounts below the movement limit). A large variance means product moved that was not recorded as a movement, or the PC program was off.</p>
+</main>
+
+<!-- ============ NOTE ============ -->
+<div class="modal" id="noteBox" hidden>
+  <div class="sheet">
+    <h2 id="noteTitle">Note</h2>
+    <p class="small" id="noteInfo"></p>
+    <input id="noteIn" maxlength="120" placeholder="e.g. Batch 4512 – SAE 15W40 into drums" autocomplete="off">
+    <div class="btnrow">
+      <button class="btn" id="noteCancel">Cancel</button>
+      <button class="btn primary" id="noteSave">Save</button>
+    </div>
+    <p class="small" id="noteMsg"></p>
+  </div>
+</div>
+
 
 <div class="modal" id="settings" hidden>
   <div class="sheet">
@@ -118,6 +207,13 @@
         <div id="cfVats"></div>
         <button id="cfAdd" class="btn wide">+ Add vat</button>
       </div>
+      <h3 class="sub" style="margin-top:14px">Movement tracking</h3>
+      <div class="grid2">
+        <label>Smallest movement (kg) <input id="cfMin" inputmode="decimal"></label>
+        <label>Steady band (kg) <input id="cfBand" inputmode="decimal"></label>
+        <label>Steady for (seconds) <input id="cfSettle" inputmode="numeric"></label>
+      </div>
+      <p class="small">A movement starts when a vat's weight moves more than the steady band, and ends when it has stayed inside the band for the set seconds. Up = pumped in, down = decanted. Changes smaller than the smallest movement are not listed (they show as variance).</p>
       <button id="cfSave" class="btn primary wide">Save connection</button>
       </div>
       <p class="small" id="cfResult"></p>
@@ -152,6 +248,7 @@
 </div>
 
 <script src="version.js"></script>
+<script src="pdf.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -20,6 +20,18 @@ namespace ScalesBridge
         }
 
         public static string ConfigPath;
+        public static string BaseDir;
+        public static Detect DetectCfg = new Detect();
+        /// <summary>One movement tracker per vat (key = vat id).</summary>
+        public static volatile Dictionary<int, Tracker> Trackers = new Dictionary<int, Tracker>();
+        static readonly List<string> log = new List<string>();
+        public static void Log(string s)
+        {
+            lock (log) { log.Add(DateTime.Now.ToString("dd/MM HH:mm", System.Globalization.CultureInfo.InvariantCulture) + "  " + s); while (log.Count > 6) log.RemoveAt(0); }
+        }
+        public static Tracker TrackerFor(int id) { Tracker t; return Trackers.TryGetValue(id, out t) ? t : null; }
+
+        static double DemoCap(int id) { return id == 0 ? 20000 : id == 1 ? 12000 : 10000; }
         public static int HttpPort = 8090;
         public static volatile List<SourcePoller> Pollers = new List<SourcePoller>();
         public static volatile List<ScaleState> All = new List<ScaleState>();
@@ -68,10 +80,34 @@ namespace ScalesBridge
                 int id = 0;
                 var pollers = new List<SourcePoller>();
                 foreach (var src in cfg.Sources) pollers.Add(new SourcePoller(src, ref id));
-                All = pollers.SelectMany(p => p.Scales).ToList();
-                Pollers = pollers;
                 DemoReason = reason;
                 DemoMode = reason != "";
+                DetectCfg = cfg.Detect ?? new Detect();
+                DetectCfg.Clamp();
+
+                // movement trackers: data\vat1, data\vat2 … (demo history goes to data-demo so it never mixes with real records)
+                var oldTr = Trackers;
+                var trs = new Dictionary<int, Tracker>();
+                foreach (var sc in pollers.SelectMany(p => p.Scales))
+                {
+                    bool simulated = forceDemo || pollers.Any(p => p.Scales.Contains(sc) && p.IsDemo);
+                    var d = Path.Combine(BaseDir, simulated ? "data-demo" : "data", "vat" + (sc.Id + 1));
+                    if (simulated)
+                    {
+                        Tracker.SeedDemo(d, DemoCap(sc.Id) * (0.3 + 0.1 * (sc.Id % 5)), DemoCap(sc.Id), 931 + sc.Id);
+                        var end = Tracker.DemoEnd(d);
+                        if (end.HasValue) SourcePoller.DemoStart[sc.Id] = end.Value;
+                    }
+                    Tracker t;
+                    if (oldTr.TryGetValue(sc.Id, out t) && t.DataDir == d) t.SetDetect(DetectCfg);
+                    else t = new Tracker(d, DetectCfg);
+                    t.VatName = Labels.Get(sc.Id, sc.Name);
+                    trs[sc.Id] = t;
+                }
+                foreach (var kv in oldTr) if (!trs.Values.Contains(kv.Value)) kv.Value.Flush();
+                Trackers = trs;
+                All = pollers.SelectMany(p => p.Scales).ToList();
+                Pollers = pollers;
                 foreach (var p in pollers) p.Start();
                 clearScreen = true;
                 return DemoMode ? "Running in demo mode (" + reason + ")" : "Connected using the new settings";
@@ -84,6 +120,7 @@ namespace ScalesBridge
 
             string dir = AppContext.BaseDirectory;
             ConfigPath = Path.Combine(dir, "scales.json");
+            BaseDir = dir;
             bool demo = args.Any(a => a.Equals("--demo", StringComparison.OrdinalIgnoreCase));
 
             var saved = SavedConfig();
@@ -104,7 +141,7 @@ namespace ScalesBridge
                 return 1;
             }
             Reload(demo);
-            Updater.BeforeRestart = () => { foreach (var p in Pollers) p.Stop(); web.Stop(); Thread.Sleep(500); };
+            Updater.BeforeRestart = () => { foreach (var p in Pollers) p.Stop(); foreach (var t in Trackers.Values) t.Flush(); web.Stop(); Thread.Sleep(500); };
 
             // Open the indicator screen on this PC
             if (!args.Any(a => a.Equals("--no-browser", StringComparison.OrdinalIgnoreCase)))
@@ -132,6 +169,7 @@ namespace ScalesBridge
                 catch { }
             }
             foreach (var p in Pollers) p.Stop();
+            foreach (var t in Trackers.Values) t.Flush();
             return 0;
         }
 
@@ -197,6 +235,7 @@ namespace ScalesBridge
                 }
                 L("");
             }
+            lock (log) { if (log.Count > 0) { L("Last movements:"); foreach (var x in log) L("  " + x); L(""); } }
             L("Requests from phones: " + web.Requests + "      COM ports: " + PortList());
             if (Updater.Status != "") L("Update: " + Updater.Status);
             L("Press U to update, Q to stop.");

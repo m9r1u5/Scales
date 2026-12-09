@@ -42,6 +42,9 @@ namespace ScalesBridge
         volatile bool running;
         readonly Random rnd = new Random();
         public string LineError = "";
+        public bool IsDemo => string.Equals(cfg.Type, "demo", StringComparison.OrdinalIgnoreCase);
+        /// <summary>Where each simulated vat starts (end of its made-up history).</summary>
+        public static readonly System.Collections.Concurrent.ConcurrentDictionary<int, double> DemoStart = new System.Collections.Concurrent.ConcurrentDictionary<int, double>();
 
         public SourcePoller(SourceConfig cfg, ref int nextId)
         {
@@ -238,6 +241,8 @@ namespace ScalesBridge
         void Ok(ScaleState s)
         {
             s.Online = true; s.Error = ""; s.LastOk = DateTime.UtcNow; s.Reads++;
+            var tr = Program.TrackerFor(s.Id);
+            if (tr != null && s.Gross.HasValue) tr.Sample(DateTime.Now, s.Gross.Value / Math.Pow(10, s.Dp), s.Unit);
             var now = DateTime.UtcNow;
             s.History.Enqueue((now, s.Gross ?? 0));
             while (s.History.Count > 0 && (now - s.History.Peek().t).TotalMilliseconds > 1000) s.History.Dequeue();
@@ -256,6 +261,7 @@ namespace ScalesBridge
             {
                 s.Fails++;
                 s.Error = err;
+                Program.TrackerFor(s.Id)?.Gap();
                 if ((DateTime.UtcNow - s.LastOk).TotalSeconds > 2) s.Online = false;
             }
         }
@@ -270,7 +276,8 @@ namespace ScalesBridge
             {
                 double[] start = { 0.62, 0.35, 0.80, 0.12, 0.50, 0.92 };
                 double[] rate = { 22, -15, 0, 18, 0, -9 };
-                v = new double[] { cap * start[s.Id % 6], rate[s.Id % 6], 0 };
+                double w0;
+                v = new double[] { DemoStart.TryGetValue(s.Id, out w0) ? w0 : cap * start[s.Id % 6], rate[s.Id % 6], 0 };
                 demo[s.Id] = v;
             }
             v[0] += v[1] * 0.05 + (rnd.NextDouble() - 0.5) * 0.4; // v[1] is kg per second x4

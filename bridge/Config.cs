@@ -7,6 +7,8 @@ namespace ScalesBridge
     {
         public int HttpPort { get; set; } = 8090;
         public List<SourceConfig> Sources { get; set; } = new List<SourceConfig>();
+        /// <summary>How movements (pumped in / decanted) are detected – the same for every vat.</summary>
+        public Detect Detect { get; set; } = new Detect();
 
         static readonly JsonSerializerOptions Opts = new JsonSerializerOptions
         {
@@ -24,6 +26,8 @@ namespace ScalesBridge
             var cfg = JsonSerializer.Deserialize<BridgeConfig>(json, Opts) ?? new BridgeConfig();
             if (cfg.Sources == null) cfg.Sources = new List<SourceConfig>();
             foreach (var s in cfg.Sources) if (s.Scales == null) s.Scales = new List<ScaleConfig>();
+            if (cfg.Detect == null) cfg.Detect = new Detect();
+            cfg.Detect.Clamp();
             return cfg;
         }
 

@@ -28,6 +28,22 @@
   let lastErr = '';
   let bridgeDemo = false;   // bridge is simulating (no indicators connected yet)
   let cfg = null;           // last /api/config answer (PC or phone, password set…)
+  let tab = 'live';
+  let fVat = store.get('fvat', 'all');   // vat shown on Movements / Reconcile ('all' or a vat id)
+  let minMove = 20;
+
+  // ---------- date helpers (same as DS3) ----------
+  const pad = (n) => String(n).padStart(2, '0');
+  const key = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const parseKey = (k) => { const p = k.split('-').map(Number); return new Date(p[0], p[1] - 1, p[2]); };
+  const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+  const today = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
+  const niceD = (k) => parseKey(k).toLocaleDateString('en-ZA', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+  const shortD = (k) => parseKey(k).toLocaleDateString('en-ZA', { weekday: 'short', day: 'numeric', month: 'short' });
+  const hm = (iso) => (iso || '').slice(11, 16);
+  const csvNum = (v, dp) => (v === null || v === undefined || isNaN(v) ? '' : Number(v).toFixed(dp === undefined ? 1 : dp));
+  const csvTxt = (t) => '"' + String(t == null ? '' : t).replace(/"/g, '""') + '"';
+  const C = window.Capacitor;
 
   // ---------- seven segment display ----------
   const SEG = { // a b c d e f g
@@ -122,6 +138,13 @@
       if (dir && (!h.move || h.move.dir !== dir)) h.move = { dir, t0: h.fast[0][0], w0: h.fast[0][1] };
       if (!dir && h.move && s.stable !== false && Math.abs(rate) < thr / 2) h.move = null;
       h.dir = h.move ? h.move.dir : '';
+      // the PC program tracks movements itself: use its answer when it gives one
+      if (s.state !== undefined) {
+        const st = s.state === 'in' || s.state === 'out' ? s.state : '';
+        h.dir = st;
+        h.move = st ? { dir: st, w0: kg - (s.sofar || 0), since: s.since } : null;
+        if (s.flowPerMin !== null && s.flowPerMin !== undefined) h.rate = s.flowPerMin;
+      }
     });
   }
 
@@ -222,10 +245,16 @@
   // ---------- rendering ----------
   function renderChips() {
     const box = $('chips');
-    const html = scales.map((s, i) => {
-      const d = (hist[s.id] || {}).dir;
-      return `<button class="chip-v ${i === selected ? 'on' : ''} ${isOnline(s) ? '' : 'off'}" data-i="${i}">${esc(s.name)}${d === 'in' ? '<i>▲</i>' : d === 'out' ? '<i>▼</i>' : ''}</button>`;
-    }).join('');
+    let html;
+    if (tab === 'live') {
+      html = scales.map((s, i) => {
+        const d = (hist[s.id] || {}).dir;
+        return `<button class="chip-v ${i === selected ? 'on' : ''} ${isOnline(s) ? '' : 'off'}" data-i="${i}">${esc(s.name)}${d === 'in' ? '<i>▲</i>' : d === 'out' ? '<i>▼</i>' : ''}</button>`;
+      }).join('');
+    } else {
+      html = `<button class="chip-v ${fVat === 'all' ? 'on' : ''}" data-f="all">All vats</button>` +
+        scales.map((s) => `<button class="chip-v ${String(fVat) === String(s.id) ? 'on' : ''}" data-f="${s.id}">${esc(s.name)}</button>`).join('');
+    }
     if (box.dataset.h !== html) { box.innerHTML = html; box.dataset.h = html; }
   }
 
@@ -233,6 +262,7 @@
   function render() {
     renderConn();
     renderChips();
+    if (tab !== 'live') return;
     if (gridView) { renderGrid(); return; }
     const s = cur();
     const flash = Math.floor(Date.now() / 700) % 2 === 0;
@@ -299,35 +329,94 @@
     drawChart(s);
   }
 
-  let chartAt = 0;
-  function drawChart(s) {
-    if (Date.now() - chartAt < 1000) return; chartAt = Date.now();
+  // ---------- today: summary, chart, last movements (from the PC program) ----------
+  let trend = null, trendAt = 0, trendVat = null, todayRow = null, recent = null, todayAt = 0;
+  async function loadToday(force) {
+    const s = cur(); if (!s) return;
+    if (!force && trendVat === s.id && Date.now() - todayAt < 15000) return;
+    const t = key(today()), vid = s.id;
+    todayAt = Date.now();
+    try {
+      const [d, m] = await Promise.all([api('/api/days', { vat: vid, from: t, to: t }), api('/api/moves', { vat: vid, from: key(addDays(today(), -7)), to: t })]);
+      if ((cur() || {}).id !== vid) return;
+      todayRow = (d.rows || [])[0] || null; recent = (m.moves || []).slice(0, 5);
+      if (d.minMovement) minMove = d.minMovement;
+    } catch (e) { todayRow = null; recent = null; }
+    if (force || trendVat !== vid || Date.now() - trendAt > 60000) {
+      try { trend = await api('/api/trend', { vat: vid, date: t }); trendAt = Date.now(); trendVat = vid; } catch (e) { trend = null; trendVat = vid; }
+    }
+    renderToday(); drawChart();
+  }
+  function renderToday() {
+    const s = cur(); if (!s) return;
+    const r = todayRow;
+    $('todayDate').textContent = r ? niceD(r.date) : '';
+    const g = r ? sumCells(r.open, r.in, r.nIn, r.out, r.nOut, r.close, r.variance, 'Now', s.dens) : '<p class="small">Today\'s figures come from the PC program.</p>';
+    if ($('todayGrid').dataset.h !== g) { $('todayGrid').innerHTML = g; $('todayGrid').dataset.h = g; }
+    const rec = recent ? recent.map((m) => mvHtml(m, s.dens)).join('') || '<p class="small">No movements in the last 7 days.</p>' : '';
+    if ($('recent').dataset.h !== rec) { $('recent').innerHTML = rec; $('recent').dataset.h = rec; }
+  }
+  function drawChart() {
+    const s = cur();
     const cv = $('chart');
-    const w = cv.clientWidth || 320, hh = 160, r = window.devicePixelRatio || 1;
-    cv.width = w * r; cv.height = hh * r;
-    const g = cv.getContext('2d'); g.scale(r, r); g.clearRect(0, 0, w, hh);
-    const pts = ((hist[s.id] || {}).pts || []).slice();
-    const kg = isOnline(s) ? kgOf(s, s.gross) : null;
-    if (kg !== null) pts.push([Date.now(), kg]);
-    $('chartNow').textContent = kg === null ? '' : fmt(kg) + ' ' + (s.unit || 'kg');
-    const L = 52, R = 8, Tp = 8, B = 20, now = Date.now(), t0 = now - 1800000;
+    const w = cv.clientWidth || 320, h = 170, r = window.devicePixelRatio || 1;
+    cv.width = w * r; cv.height = h * r;
+    const g = cv.getContext('2d'); g.scale(r, r); g.clearRect(0, 0, w, h);
+    const pts = (trend && trend.points) || [];
+    $('chartNow').textContent = s && isOnline(s) ? fmt(kgOf(s, s.gross)) + ' ' + (s.unit || 'kg') : '';
+    const L = 52, R = 8, Tp = 8, B = 20;
     g.font = '10px system-ui,sans-serif'; g.fillStyle = '#8b96a1'; g.strokeStyle = '#2a3037'; g.lineWidth = 1;
-    if (pts.length < 2) { $('chartNote').textContent = 'The line builds up while this screen is open (one point every 5 seconds).'; return; }
+    if (!pts.length) { $('chartNote').textContent = 'No readings yet today.'; return; }
     let lo = Infinity, hi = -Infinity;
     pts.forEach((p) => { lo = Math.min(lo, p[1]); hi = Math.max(hi, p[1]); });
-    if (hi - lo < 50) { const m = (hi + lo) / 2; lo = m - 25; hi = m + 25; }
-    const pv = (hi - lo) * 0.08; lo -= pv; hi += pv;
-    const X = (t) => L + (w - L - R) * (t - t0) / 1800000, Y = (v) => Tp + (hh - Tp - B) * (1 - (v - lo) / (hi - lo));
+    if (hi - lo < 100) { const m = (hi + lo) / 2; lo = m - 50; hi = m + 50; }
+    const padv = (hi - lo) * 0.08; lo -= padv; hi += padv;
+    const X = (min) => L + (w - L - R) * min / 1440, Y = (v) => Tp + (h - Tp - B) * (1 - (v - lo) / (hi - lo));
     for (let i = 0; i <= 4; i++) {
       const v = lo + (hi - lo) * i / 4, y = Y(v);
       g.beginPath(); g.moveTo(L, y); g.lineTo(w - R, y); g.stroke();
       g.textAlign = 'right'; g.fillText(Math.round(v).toLocaleString('en-ZA'), L - 4, y + 3);
     }
-    [30, 20, 10, 0].forEach((m) => { g.textAlign = m === 0 ? 'right' : m === 30 ? 'left' : 'center'; g.fillText(m ? '−' + m + ' min' : 'now', X(now - m * 60000), hh - 5); });
+    for (let hh = 0; hh <= 24; hh += 6) { g.textAlign = hh === 24 ? 'right' : hh === 0 ? 'left' : 'center'; g.fillText(pad(hh) + ':00', X(hh * 60), h - 5); }
     g.strokeStyle = '#ff3b30'; g.lineWidth = 2; g.beginPath();
-    pts.forEach((p, i) => { const x = X(p[0]), y = Y(p[1]); if (i) g.lineTo(x, y); else g.moveTo(x, y); });
+    pts.forEach((p, i) => { const x = X(p[0]), y = Y(p[1]); if (i && p[0] - pts[i - 1][0] > 15) g.moveTo(x, y); else if (i) g.lineTo(x, y); else g.moveTo(x, y); });
     g.stroke();
-    $('chartNote').textContent = 'Kept while this screen is open.';
+    $('chartNote').textContent = 'One reading per minute, kept by the PC program.';
+  }
+
+  // ---------- shared pieces for Today / Movements / Reconcile ----------
+  const fmt1 = (v, d) => fmt(v, d === undefined ? 1 : d);
+  function signed(v, d) {
+    if (v === null || v === undefined || isNaN(v)) return '—';
+    d = d === undefined ? 1 : d;
+    const r = Number(Math.abs(v).toFixed(d));
+    return (r === 0 ? '' : v > 0 ? '+' : '−') + fmt(Math.abs(v), d);
+  }
+  const lit = (kg, dens) => (dens > 0 && kg !== null && kg !== undefined ? kg / dens : null);
+  function lt(kg, dens, sign) { const l = lit(kg, dens); if (l === null) return ''; return (sign ? signed(l, 0) : fmt(l, 0)) + ' L'; }
+  function sumCells(open, inn, nIn, out, nOut, close, variance, closeLabel, dens) {
+    const vc = variance === null || variance === undefined ? '' : Math.abs(variance) >= minMove ? 'warn' : '';
+    return `<div><span>Opening</span><b>${fmt1(open)}</b><i>kg${dens > 0 ? ' · ' + lt(open, dens) : ''}</i></div>
+      <div><span>Pumped in (${nIn})</span><b class="pos">${signed(inn)}</b><i>${lt(inn, dens, true)}</i></div>
+      <div><span>Decanted (${nOut})</span><b class="neg">${signed(-out)}</b><i>${lt(-out, dens, true)}</i></div>
+      <div><span>${closeLabel}</span><b>${fmt1(close)}</b><i>kg${dens > 0 ? ' · ' + lt(close, dens) : ''}</i></div>
+      <div><span>Expected</span><b>${open === null || open === undefined ? '—' : fmt1(open + inn - out)}</b><i>opening + in − decanted</i></div>
+      <div><span>Variance</span><b class="${vc}">${signed(variance)}</b><i>${lt(variance, dens, true)}</i></div>`;
+  }
+  function densOf(vid) { const s = scales.find((x) => x.id === vid); return s && s.dens > 0 ? s.dens : 0; }
+  function mvHtml(m, dens) {
+    const inn = m.delta >= 0;
+    if (dens === undefined) dens = densOf(m.vat);
+    const sameDay = (m.start || '').slice(0, 10) === (m.end || '').slice(0, 10);
+    const when = `${shortD(m.end.slice(0, 10))} · ${sameDay ? hm(m.start) : shortD(m.start.slice(0, 10)) + ' ' + hm(m.start)}–${hm(m.end)}`;
+    return `<div class="mv ${inn ? 'in' : 'out'}" data-id="${m.id}" data-vat="${m.vat === undefined ? '' : m.vat}">
+      <div class="ar">${inn ? '▲' : '▼'}</div>
+      <div class="body">
+        <div class="top"><span>${m.vatName && (tab !== 'live') && fVat === 'all' ? '<span class="vtag">' + esc(m.vatName) + '</span> ' : ''}${inn ? 'PUMPED IN' : 'DECANTED'} ${fmt1(Math.abs(m.delta))} ${esc(m.unit || 'kg')}</span><span>${lt(Math.abs(m.delta), dens)}</span></div>
+        <div class="sub">${when} · ${fmt1(m.startWeight)} → ${fmt1(m.endWeight)}</div>
+        ${m.whileOff ? '<div class="flag">⚠ Happened while the PC program was off or not reading – times are approximate</div>' : ''}
+        ${m.note ? `<div class="note">📝 ${esc(m.note)}</div>` : ''}
+      </div></div>`;
   }
 
   let gridKey = '';
@@ -384,6 +473,17 @@
       return await r.json();
     } finally { clearTimeout(t); }
   }
+  async function api(path, params, ms) {
+    if (demo) return Demo.api(path, params || {});
+    if (!bridgeUrl) throw new Error('Set the PC program address in Settings');
+    const q = params ? '?' + Object.keys(params).map((k) => k + '=' + encodeURIComponent(params[k])).join('&') : '';
+    return fetchJson(baseUrl(bridgeUrl) + path + q, ms || 6000);
+  }
+  async function post(path, body) {
+    if (demo) return Demo.post(path, body);
+    const r = await fetch(baseUrl(bridgeUrl) + path, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(body) });
+    return r.json();
+  }
   let busy = false;
   async function poll() {
     if (demo) { demoTick(); return; }
@@ -393,6 +493,7 @@
       const j = await fetchJson(baseUrl(bridgeUrl) + '/api/scales', 2000);
       scales = j.scales || [];
       bridgeDemo = !!j.demo;
+      if (j.minMovement) minMove = j.minMovement;
       lastOk = Date.now(); lastErr = '';
       record();
     } catch (e) {
@@ -403,20 +504,121 @@
   // ---------- data: demo on the phone ----------
   const PLANT = ['B1', 'B2', 'B3', 'B4', 'B5', 'B9'];
   const demoVats = [
-    { cap: 20000, w: 12400, rate: 330 }, { cap: 12000, w: 4200, rate: -220 }, { cap: 10000, w: 8000, rate: 0 },
-    { cap: 10000, w: 1200, rate: 260 }, { cap: 10000, w: 5000, rate: 0 }, { cap: 10000, w: 9200, rate: -130 }
+    { cap: 20000, w: 0, rate: 0 }, { cap: 12000, w: 0, rate: 0 }, { cap: 10000, w: 0, rate: 0 },
+    { cap: 10000, w: 0, rate: 0 }, { cap: 10000, w: 0, rate: 0 }, { cap: 10000, w: 0, rate: 0 }
   ];
+  // made-up history for the phone demo (60 days per vat)
+  const Demo = (() => {
+    let seed = 931;
+    const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+    const trendMap = {}, moves = {};
+    const t0 = today();
+    const iso = (d) => `${key(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    const nowMin = () => { const n = new Date(); return n.getHours() * 60 + n.getMinutes(); };
+    const ids = {};
+    function addMove(i, st, en, w0, w1, note) {
+      ids[i] = (ids[i] || 0) + 1;
+      (moves[i] = moves[i] || []).push({ id: ids[i], vat: i, start: iso(st), end: iso(en), startWeight: +w0.toFixed(1), endWeight: +w1.toFixed(1), delta: +(w1 - w0).toFixed(1), unit: 'kg', whileOff: false, note: note || '' });
+    }
+    demoVats.forEach((v, i) => {
+      let w = v.cap * (0.3 + 0.1 * (i % 5));
+      trendMap[i] = {};
+      for (let back = 60; back >= 0; back--) {
+        const d = addDays(t0, -back), k = key(d), pts = [], ev = [];
+        if (d.getDay() !== 0) {
+          const n = 1 + Math.floor(rnd() * 4);
+          for (let j = 0; j < n; j++) ev.push([420 + Math.floor(rnd() * 540), -Math.round(v.cap * (0.02 + rnd() * 0.12))]);
+          if (rnd() < 0.45) ev.push([420 + Math.floor(rnd() * 420), Math.round(v.cap * (0.25 + rnd() * 0.35))]);
+        }
+        ev.sort((a, b) => a[0] - b[0]);
+        const lim = back === 0 ? nowMin() - 2 : 1440;
+        let ei = 0;
+        for (let m = 0; m < lim; m += 5) {
+          while (ei < ev.length && ev[ei][0] <= m) {
+            const [mm, dl] = ev[ei++];
+            if (w + dl < v.cap * 0.03 || w + dl > v.cap * 0.95) continue;
+            const st = new Date(d); st.setMinutes(mm); const en = new Date(st.getTime() + Math.max(3, Math.abs(dl) / 250) * 60000);
+            addMove(i, st, en, w, w + dl, dl > 0 ? 'Blend batch' : ''); w += dl;
+          }
+          w += (rnd() - 0.5) * 0.4;
+          pts.push([m, +w.toFixed(1)]);
+        }
+        trendMap[i][k] = pts;
+      }
+      v.w = w;
+    });
+    function liveMinute(i, kg) {
+      const k = key(new Date()), tm = trendMap[i], pts = tm[k] || (tm[k] = []), m = nowMin();
+      if (!pts.length || pts[pts.length - 1][0] !== m) pts.push([m, +kg.toFixed(1)]);
+    }
+    function days(i, from, to) {
+      const rows = [], tk = key(today()), tm = trendMap[i] || {};
+      let carry = null;
+      Object.keys(tm).sort().forEach((k) => { if (k < from && tm[k].length) carry = tm[k][tm[k].length - 1][1]; });
+      for (let d = parseKey(from); key(d) <= to && key(d) <= tk; d = addDays(d, 1)) {
+        const k = key(d), pts = tm[k] || [];
+        const r = { date: k, open: carry !== null ? carry : (pts.length ? pts[0][1] : null), close: pts.length ? pts[pts.length - 1][1] : carry, in: 0, out: 0, nIn: 0, nOut: 0, noReadings: !pts.length };
+        if (k === tk) r.close = +demoVats[i].w.toFixed(1);
+        (moves[i] || []).forEach((m) => { if (m.end.slice(0, 10) === k) { if (m.delta >= 0) { r.in += m.delta; r.nIn++; } else { r.out -= m.delta; r.nOut++; } } });
+        rows.push(r); carry = r.close;
+      }
+      return rows;
+    }
+    const pick = (p) => (p.vat === undefined || p.vat === 'all' ? demoVats.map((v, i) => i) : [+p.vat]);
+    const name = (i) => (scales.find((x) => x.id === i) || {}).name || PLANT[i];
+    return {
+      addMove, liveMinute,
+      api(path, p) {
+        if (path === '/api/moves') {
+          let list = [];
+          pick(p).forEach((i) => (moves[i] || []).forEach((m) => { const e = m.end.slice(0, 10); if (e >= p.from && e <= p.to) list.push(Object.assign({}, m, { vatName: name(i) })); }));
+          list.sort((a, b) => (a.end < b.end ? 1 : -1));
+          return Promise.resolve({ minMovement: 20, moves: list });
+        }
+        if (path === '/api/days') {
+          let total = null;
+          pick(p).forEach((i) => {
+            const rows = days(i, p.from, p.to);
+            if (!total) { total = rows; return; }
+            rows.forEach((r, j) => { const t = total[j]; t.open = t.open !== null && r.open !== null ? t.open + r.open : null; t.close = t.close !== null && r.close !== null ? t.close + r.close : null; t.in += r.in; t.out += r.out; t.nIn += r.nIn; t.nOut += r.nOut; t.noReadings = t.noReadings && r.noReadings; });
+          });
+          (total || []).forEach((r) => { r.variance = r.open === null || r.close === null ? null : r.close - r.open - r.in + r.out; });
+          return Promise.resolve({ minMovement: 20, rows: total || [] });
+        }
+        if (path === '/api/trend') return Promise.resolve({ date: p.date, points: (trendMap[+p.vat] || {})[p.date] || [] });
+        return Promise.reject(new Error('Not in demo'));
+      },
+      post(path, b) {
+        if (path === '/api/note') { const m = (moves[b.vat] || []).find((x) => x.id === b.id); if (m) m.note = b.note; return Promise.resolve({ ok: !!m, message: m ? 'Saved' : 'Not found' }); }
+        return Promise.resolve({ ok: false, message: 'Not available in demo mode' });
+      }
+    };
+  })();
+
   function demoTick() {
     const saved = store.get('vats', {});
+    const now = Date.now();
     scales = demoVats.map((v, i) => {
+      if (!v.next) v.next = now + 15000 + i * 9000;
+      if (now >= v.next) {
+        if (v.rate) { Demo.addMove(i, new Date(v.ms), new Date(), v.mw, v.w, ''); v.rate = 0; v.next = now + 40000 + Math.random() * 90000; }
+        else {
+          const fill = v.w < v.cap * 0.35 || (v.w < v.cap * 0.8 && Math.random() < 0.4);
+          v.rate = fill ? 250 + Math.random() * 120 : -(150 + Math.random() * 80);
+          v.ms = now; v.mw = v.w; v.next = now + 60000 + Math.random() * 90000;
+        }
+      }
       v.w += v.rate * (POLL_MS / 60000) + (Math.random() - 0.5) * 0.4;
-      if (v.w > v.cap * 0.95 || v.w < v.cap * 0.05) v.rate = -v.rate;
-      if (Math.random() < 0.0015) v.rate = v.rate ? 0 : (Math.random() < 0.5 ? 280 : -200);
+      if ((v.w > v.cap * 0.95 && v.rate > 0) || (v.w < v.cap * 0.04 && v.rate < 0)) v.next = now;
+      Demo.liveMinute(i, v.w);
       const gross = Math.round(v.w * 10);
       const sv = saved[i] || {};
+      const moving = !!v.rate;
       return {
         id: i, name: sv.name || PLANT[i], defaultName: PLANT[i], online: true, unit: 'kg', dp: 1,
-        gross, net: gross, tare: 0, stable: v.rate === 0,
+        gross, net: gross, tare: 0, stable: !moving,
+        state: moving ? (v.rate > 0 ? 'in' : 'out') : 'rest', sofar: moving ? +(v.w - v.mw).toFixed(1) : 0,
+        flowPerMin: moving && now - v.ms > 10000 ? +v.rate.toFixed(1) : null,
         cap: sv.cap > 0 ? sv.cap : v.cap, dens: sv.dens >= 0 && sv.dens !== undefined ? sv.dens : 0.88, low: sv.low >= 0 && sv.low !== undefined ? sv.low : 10,
         style: sv.style || (i === 0 ? 'b1' : i === 1 ? 'b2' : 'plain')
       };
@@ -428,14 +630,19 @@
   function select(i) {
     if (!scales.length) return;
     selected = (i + scales.length) % scales.length;
-    store.set('sel', selected); chartAt = 0;
-    render();
+    store.set('sel', selected);
+    trend = null; todayRow = null; recent = null; renderToday(); drawChart();
+    render(); loadToday(true);
     const c2 = document.querySelector(`.chip-v[data-i="${selected}"]`);
     if (c2) c2.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
   }
-  $('chips').addEventListener('click', (e) => { const b = e.target.closest('.chip-v'); if (b) { if (gridView) toggleGrid(); select(+b.dataset.i); } });
+  $('chips').addEventListener('click', (e) => {
+    const b = e.target.closest('.chip-v'); if (!b) return;
+    if (b.dataset.f !== undefined) { setVatFilter(b.dataset.f === 'all' ? 'all' : +b.dataset.f); return; }
+    if (gridView) toggleGrid(); select(+b.dataset.i);
+  });
   $('grid').addEventListener('click', (e) => { const t = e.target.closest('.vtile'); if (t) { toggleGrid(); select(+t.dataset.i); } });
-  function toggleGrid() { gridView = !gridView; gridKey = ''; $('single').hidden = gridView; $('grid').hidden = !gridView; $('btnView').textContent = gridView ? '▣' : '▦'; render(); }
+  function toggleGrid() { gridView = !gridView; gridKey = ''; $('single').hidden = gridView; $('grid').hidden = !gridView; $('btnView').textContent = gridView ? '▣' : '▦'; render(); if (!gridView) { loadToday(true); } }
   $('btnView').onclick = toggleGrid;
 
   let sx = null, sy = null;
@@ -535,6 +742,10 @@
       $('cfBits').value = `${src.dataBits || 8},${src.stopBits || 1}`;
       $('cfHost').value = src.host || '';
       $('cfPort').value = String(src.port || 502);
+      const dt = j.detect || {};
+      $('cfMin').value = dt.minMovement !== undefined ? dt.minMovement : 20;
+      $('cfBand').value = dt.restBand !== undefined ? dt.restBand : 5;
+      $('cfSettle').value = dt.settleSeconds !== undefined ? dt.settleSeconds : 30;
       cfVats = (src.scales || []).map((x) => String(x.address));
       if (!cfVats.length) cfVats = ['1'];
       if (!j.canEdit && !adminPw) cfVats = cfVats.slice();
@@ -579,7 +790,8 @@
       type: $('cfType').value, driver: $('cfDriver').value,
       comPort: $('cfCom').value, baud: +$('cfBaud').value, parity: $('cfParity').value, dataBits: +bits[0], stopBits: +bits[1],
       host: $('cfHost').value.trim(), port: +$('cfPort').value || 502, password: adminPw,
-      scales: cfVats.map((a) => ({ address: +a || 0 }))
+      scales: cfVats.map((a) => ({ address: +a || 0 })),
+      detect: { minMovement: numIn($('cfMin')) || 20, restBand: numIn($('cfBand')) || 5, settleSeconds: Math.round(numIn($('cfSettle'))) || 30 }
     };
     if (body.type !== 'demo' && body.scales.some((x) => x.address < 1 || x.address > 247)) { out.textContent = '✖ Every vat needs an address from 1 to 247.'; return; }
     out.textContent = 'Saving…';
@@ -590,6 +802,270 @@
       if (j.ok) { scales = []; selected = 0; setTimeout(() => { poll().then(() => { vatKey = ''; gridKey = ''; render(); renderVatSettings(); loadConn().then(() => { out.textContent = '✔ ' + j.message; }); }); }, 1200); }
     } catch (e) { out.textContent = '✖ Could not reach the PC program.'; }
   };
+
+  // ---------- MOVEMENTS ----------
+  const fDens = () => fVat === 'all' ? 0 : densOf(+fVat);
+  const ltF = (kg, sign) => lt(kg, fDens(), sign);
+  const litF = (kg) => lit(kg, fDens());
+  let mData = null;
+  function setRange(q) {
+    const t = today();
+    let a = t, b = t;
+    if (q === 'yesterday') { a = b = addDays(t, -1); }
+    else if (q === 'week') { a = addDays(t, -((t.getDay() + 6) % 7)); }
+    else if (q === 'month') { a = new Date(t.getFullYear(), t.getMonth(), 1); }
+    $('mFrom').value = key(a); $('mTo').value = key(b);
+    document.querySelectorAll('#mQuick button').forEach((x) => x.classList.toggle('on', x.dataset.q === q));
+    if (tab === 'moves') loadMoves();
+  }
+  async function loadMoves() {
+    $('mMsg').textContent = 'Loading…';
+    try {
+      mData = await api('/api/moves', { vat: fVat, from: $('mFrom').value, to: $('mTo').value });
+      $('mMsg').textContent = '';
+    } catch (e) { mData = null; $('mMsg').textContent = '✖ Could not load: ' + (e.message || e); }
+    renderMoves();
+  }
+  function kindFilter() { return (document.querySelector('input[name=mKind]:checked') || {}).value || 'all'; }
+  function filteredMoves() {
+    const k = kindFilter();
+    return ((mData && mData.moves) || []).filter((m) => k === 'all' || (k === 'in' ? m.delta >= 0 : m.delta < 0));
+  }
+  function renderMoves() {
+    const list = filteredMoves();
+    let inn = 0, out = 0, ni = 0, no = 0;
+    list.forEach((m) => { if (m.delta >= 0) { inn += m.delta; ni++; } else { out -= m.delta; no++; } });
+    $('mSum').innerHTML = mData ? `<span>${list.length} movement${list.length === 1 ? '' : 's'}</span><span class="pos">Pumped in ${fmt1(inn)} ${'kg'} (${ni}) ${ltF(inn)}</span><span class="neg">Decanted ${fmt1(out)} ${'kg'} (${no}) ${ltF(out)}</span>` : '';
+    $('mList').innerHTML = mData ? (list.map((m) => mvHtml(m)).join('') || '<p class="small center">No movements in this period.</p>') : '';
+  }
+  $('mQuick').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setRange(b.dataset.q); });
+  ['mFrom', 'mTo'].forEach((id) => $(id).addEventListener('change', () => { document.querySelectorAll('#mQuick button').forEach((x) => x.classList.remove('on')); loadMoves(); }));
+  document.querySelectorAll('input[name=mKind]').forEach((r) => r.addEventListener('change', renderMoves));
+
+  // notes
+  let noteMove = null;
+  document.addEventListener('click', (e) => {
+    const mv = e.target.closest('.mv');
+    if (!mv) return;
+    const id = +mv.dataset.id, vat = mv.dataset.vat;
+    const all = [].concat((mData && mData.moves) || [], recent || [], (rMoves && rMoves.moves) || []);
+    noteMove = all.find((m) => m.id === id && String(m.vat) === vat);
+    if (!noteMove) return;
+    $('noteTitle').textContent = (noteMove.vatName ? noteMove.vatName + ' – ' : '') + (noteMove.delta >= 0 ? 'Pumped in ' : 'Decanted ') + fmt1(Math.abs(noteMove.delta)) + ' ' + 'kg';
+    $('noteInfo').textContent = niceD(noteMove.end.slice(0, 10)) + ', ' + hm(noteMove.start) + '–' + hm(noteMove.end);
+    $('noteIn').value = noteMove.note || ''; $('noteMsg').textContent = '';
+    $('noteBox').hidden = false; $('noteIn').focus();
+  });
+  $('noteCancel').onclick = () => { $('noteBox').hidden = true; };
+  $('noteBox').addEventListener('click', (e) => { if (e.target.id === 'noteBox') $('noteBox').hidden = true; });
+  $('noteSave').onclick = async () => {
+    if (!noteMove) return;
+    $('noteMsg').textContent = 'Saving…';
+    try {
+      const j = await post('/api/note', { vat: noteMove.vat, id: noteMove.id, note: $('noteIn').value.trim() });
+      if (!j.ok) { $('noteMsg').textContent = '✖ ' + j.message; return; }
+      noteMove.note = $('noteIn').value.trim();
+      $('noteBox').hidden = true;
+      if (tab === 'moves') loadMoves(); else if (tab === 'recon') loadRecon(); else loadToday(true);
+    } catch (e) { $('noteMsg').textContent = '✖ Could not save – is the PC program running?'; }
+  };
+
+  // ---------- RECONCILE ----------
+  let rPeriod = 'day', rAnchor = today(), rData = null, rMoves = null;
+  function rRange() {
+    const a = new Date(rAnchor);
+    if (rPeriod === 'day') return [a, a];
+    if (rPeriod === 'week') { const s = addDays(a, -((a.getDay() + 6) % 7)); return [s, addDays(s, 6)]; }
+    const s = new Date(a.getFullYear(), a.getMonth(), 1); return [s, new Date(a.getFullYear(), a.getMonth() + 1, 0)];
+  }
+  function rLabel() {
+    const [a, b] = rRange();
+    if (rPeriod === 'day') return niceD(key(a));
+    if (rPeriod === 'week') return 'Week ' + a.toLocaleDateString('en-ZA', { day: 'numeric', month: 'short' }) + ' – ' + b.toLocaleDateString('en-ZA', { day: 'numeric', month: 'short', year: 'numeric' });
+    return a.toLocaleDateString('en-ZA', { month: 'long', year: 'numeric' });
+  }
+  async function loadRecon() {
+    const [a, b] = rRange();
+    $('rLabel').textContent = rLabel();
+    $('rNext').disabled = b >= today();
+    $('rMsg').textContent = 'Loading…';
+    try {
+      const p = { vat: fVat, from: key(a), to: key(b) };
+      [rData, rMoves] = await Promise.all([api('/api/days', p), rPeriod === 'day' ? api('/api/moves', p) : Promise.resolve(null)]);
+      $('rMsg').textContent = '';
+    } catch (e) { rData = null; rMoves = null; $('rMsg').textContent = '✖ Could not load: ' + (e.message || e); }
+    renderRecon();
+  }
+  function rTotals() {
+    const rows = (rData && rData.rows) || [];
+    if (!rows.length) return null;
+    const t = { open: rows[0].open, close: rows[rows.length - 1].close, in: 0, out: 0, nIn: 0, nOut: 0, missing: 0 };
+    rows.forEach((r) => { t.in += r.in; t.out += r.out; t.nIn += r.nIn; t.nOut += r.nOut; if (r.noReadings) t.missing++; });
+    t.expected = t.open === null ? null : t.open + t.in - t.out;
+    t.variance = t.open === null || t.close === null ? null : t.close - t.expected;
+    t.isToday = rows[rows.length - 1].date === key(today());
+    return t;
+  }
+  function renderRecon() {
+    const t = rTotals();
+    const u = 'kg';
+    if (!t) { $('rSummary').innerHTML = '<p class="small center">No data for this period.</p>'; $('rDaysCard').hidden = true; return; }
+    const thr = t.in + t.out;
+    const pct = t.variance === null || thr <= 0 ? '' : ' (' + (Math.abs(t.variance) / thr * 100).toFixed(2) + '% of product moved)';
+    const vc = t.variance !== null && Math.abs(t.variance) >= minMove ? 'warn' : '';
+    const row = (label, sub, v, cls, sign) => `<div class="row ${cls || ''}"><span>${label}<small>${sub || ''}</small></span><b>${sign ? signed(v) : fmt1(v)} ${u}<small>${ltF(v, sign)}</small></b></div>`;
+    $('rSummary').innerHTML =
+      row('Opening', 'weight at the start', t.open) +
+      row('<span class="pos">+ Pumped in</span>', t.nIn + ' movement' + (t.nIn === 1 ? '' : 's'), t.in, '', true) +
+      row('<span class="neg">− Decanted</span>', t.nOut + ' movement' + (t.nOut === 1 ? '' : 's'), -t.out, '', true) +
+      row('= Expected closing', 'opening + in − decanted', t.expected, 'total') +
+      row(t.isToday ? 'Actual now' : 'Actual closing', t.isToday ? 'live weight' : 'weight at the end', t.close, 'total') +
+      `<div class="row var"><span>Variance<small>actual − expected${pct}</small></span><b class="${vc}">${signed(t.variance)} ${u}<small>${ltF(t.variance, true)}</small></b></div>` +
+      (t.missing ? `<p class="small warn">⚠ ${t.missing} day${t.missing === 1 ? '' : 's'} with no readings (PC program off) – product moved then shows only in the variance.</p>` : '');
+
+    const card = $('rDaysCard');
+    card.hidden = false;
+    if (rPeriod === 'day') {
+      $('rDaysTitle').textContent = 'Movements';
+      const ms = (rMoves && rMoves.moves) || [];
+      $('rDays').innerHTML = `<tr><td style="white-space:normal">${ms.map((m) => mvHtml(m)).join('') || '<p class="small">No movements this day.</p>'}</td></tr>`;
+      return;
+    }
+    $('rDaysTitle').textContent = 'Day by day (' + u + ')';
+    const rows = rData.rows;
+    let h = '<tr><th>Date</th><th>Opening</th><th>In</th><th>Decanted</th><th>Closing</th><th>Var.</th></tr>';
+    rows.forEach((r) => {
+      h += `<tr class="${r.noReadings ? 'nod' : ''}"><td>${shortD(r.date)}</td><td>${fmt1(r.open, 0)}</td><td class="pos">${r.in ? fmt1(r.in, 0) : '–'}</td><td class="neg">${r.out ? fmt1(r.out, 0) : '–'}</td><td>${fmt1(r.close, 0)}</td><td class="${r.variance !== null && Math.abs(r.variance) >= minMove ? 'warn' : ''}">${signed(r.variance, 0)}</td></tr>`;
+    });
+    h += `<tr class="tot"><td>Total</td><td>${fmt1(t.open, 0)}</td><td class="pos">${fmt1(t.in, 0)}</td><td class="neg">${fmt1(t.out, 0)}</td><td>${fmt1(t.close, 0)}</td><td>${signed(t.variance, 0)}</td></tr>`;
+    $('rDays').innerHTML = h;
+  }
+  $('rPeriod').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    rPeriod = b.dataset.p; document.querySelectorAll('#rPeriod button').forEach((x) => x.classList.toggle('on', x === b));
+    loadRecon();
+  });
+  $('rPrev').onclick = () => { rAnchor = rPeriod === 'day' ? addDays(rAnchor, -1) : rPeriod === 'week' ? addDays(rAnchor, -7) : new Date(rAnchor.getFullYear(), rAnchor.getMonth() - 1, 1); loadRecon(); };
+  $('rNext').onclick = () => {
+    let n = rPeriod === 'day' ? addDays(rAnchor, 1) : rPeriod === 'week' ? addDays(rAnchor, 7) : new Date(rAnchor.getFullYear(), rAnchor.getMonth() + 1, 1);
+    if (n > today()) n = today();
+    rAnchor = n; loadRecon();
+  };
+
+  // ---------- export: CSV, PDF, message ----------
+  const vname = () => fVat === 'all' ? 'Blending vats' : ((scales.find((x) => String(x.id) === String(fVat)) || {}).name || 'Vat');
+  const fileTag = () => vname().replace(/[^A-Za-z0-9]+/g, '_');
+
+  async function saveFile(name, data, mime, isB64, msgEl, title) {
+    if (isNative && C.Plugins && C.Plugins.Filesystem && C.Plugins.Share) {
+      try {
+        const opt = isB64 ? {} : { encoding: 'utf8' };
+        const saved = await C.Plugins.Filesystem.writeFile(Object.assign({ path: name, data, directory: 'DOCUMENTS' }, opt)).then(() => true, () => false);
+        const res = await C.Plugins.Filesystem.writeFile(Object.assign({ path: name, data, directory: 'CACHE' }, opt));
+        msgEl.textContent = (saved ? '✔ Saved in Documents as ' + name + '. ' : '') + 'Choose Drive, WhatsApp, email or a printer app.';
+        await C.Plugins.Share.share({ title, files: [res.uri], dialogTitle: title });
+      } catch (e) { if (!/cancel/i.test(String((e && e.message) || e))) msgEl.textContent = '✖ Could not save: ' + ((e && e.message) || e); }
+      return;
+    }
+    const bytes = isB64 ? Uint8Array.from(atob(data), (c) => c.charCodeAt(0)) : data;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([bytes], { type: mime }));
+    a.download = name; document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+    msgEl.textContent = '✔ Saved to Downloads as ' + name + (mime === 'application/pdf' ? ' – open it to print.' : '.');
+  }
+  const pdfB64 = (s) => btoa(s);
+  const printed = () => 'Printed: ' + new Date().toLocaleString('en-ZA');
+
+  // movements
+  $('mCsv').onclick = () => {
+    const list = filteredMoves();
+    if (!list.length) { $('mMsg').textContent = 'Nothing to export.'; return; }
+    const d = fDens();
+    const lines = [['Vat', 'Date', 'Start', 'End', 'Direction', 'Start weight (' + 'kg' + ')', 'End weight (' + 'kg' + ')', 'Change (' + 'kg' + ')', d > 0 ? 'Litres' : '', 'Note', 'While PC was off'].map(csvTxt).join(',')];
+    list.slice().reverse().forEach((m) => lines.push([csvTxt(m.vatName || ''), csvTxt(m.end.slice(0, 10)), csvTxt(m.start.replace('T', ' ')), csvTxt(m.end.replace('T', ' ')), csvTxt(m.delta >= 0 ? 'Pumped in' : 'Decanted'),
+      csvNum(m.startWeight), csvNum(m.endWeight), csvNum(m.delta), d > 0 ? csvNum(m.delta / d, 0) : '', csvTxt(m.note), csvTxt(m.whileOff ? 'yes' : '')].join(',')));
+    saveFile(`${fileTag()}_movements_${$('mFrom').value}_to_${$('mTo').value}.csv`, '﻿' + lines.join('\r\n'), 'text/csv', false, $('mMsg'), vname() + ' movements');
+  };
+  $('mPdf').onclick = () => {
+    const list = filteredMoves();
+    if (!list.length) { $('mMsg').textContent = 'Nothing to print.'; return; }
+    const u = 'kg', d = fDens();
+    const head = ['Vat', 'Date', 'Start', 'End', 'Dir', 'Note', 'From', 'To', 'Change'].concat(d > 0 ? ['Litres'] : []);
+    const units = ['', '', '', '', '', '', u, u, u].concat(d > 0 ? ['L'] : []);
+    let inn = 0, out = 0;
+    const rows = list.slice().reverse().map((m) => {
+      if (m.delta >= 0) inn += m.delta; else out -= m.delta;
+      return { cells: [m.vatName || '', shortD(m.end.slice(0, 10)), hm(m.start), hm(m.end), m.delta >= 0 ? 'IN' : 'DEC', ((m.whileOff ? '(PC off) ' : '') + (m.note || '')).slice(0, 45), fmt1(m.startWeight), fmt1(m.endWeight), signed(m.delta)].concat(d > 0 ? [signed(m.delta / d, 0)] : []) };
+    });
+    const notes = [{ text: `Total pumped in: ${fmt1(inn)} ${u} ${ltF(inn)}    Total decanted: ${fmt1(out)} ${u} ${ltF(out)}    Movements: ${list.length}`, bold: true }];
+    const pdf = window.makePdf(vname() + ' movements', `Period: ${niceD($('mFrom').value)} to ${niceD($('mTo').value)}    ${printed()}`, head, units, rows, null, { leftCols: 6, notes });
+    saveFile(`${fileTag()}_movements_${$('mFrom').value}_to_${$('mTo').value}.pdf`, pdfB64(pdf), 'application/pdf', true, $('mMsg'), vname() + ' movements (PDF)');
+  };
+
+  // reconciliation
+  function rName(ext) { const [a, b] = rRange(); return `${fileTag()}_reconciliation_${key(a)}${rPeriod === 'day' ? '' : '_to_' + key(b)}.${ext}`; }
+  $('rCsv').onclick = () => {
+    const t = rTotals(); if (!t) { $('rMsg').textContent = 'Nothing to export.'; return; }
+    const u = 'kg', d = fDens();
+    const L = (v) => (d > 0 && v !== null ? csvNum(v / d, 0) : '');
+    const lines = [csvTxt(vname() + ' reconciliation – ' + rLabel()), '',
+      ['Date', 'Opening (' + u + ')', 'Pumped in (' + u + ')', 'Pumped in movements', 'Decanted (' + u + ')', 'Decanted movements', 'Closing (' + u + ')', 'Variance (' + u + ')', d > 0 ? 'Variance (L)' : '', 'Note'].map(csvTxt).join(',')];
+    rData.rows.forEach((r) => lines.push([csvTxt(r.date), csvNum(r.open), csvNum(r.in), r.nIn, csvNum(r.out), r.nOut, csvNum(r.close), csvNum(r.variance), L(r.variance), csvTxt(r.noReadings ? 'no readings' : '')].join(',')));
+    lines.push([csvTxt('Total'), csvNum(t.open), csvNum(t.in), t.nIn, csvNum(t.out), t.nOut, csvNum(t.close), csvNum(t.variance), L(t.variance), ''].join(','));
+    if (rPeriod === 'day' && rMoves && rMoves.moves.length) {
+      lines.push('', ['Vat', 'Start', 'End', 'Direction', 'Change (' + u + ')', d > 0 ? 'Litres' : '', 'Note'].map(csvTxt).join(','));
+      rMoves.moves.slice().reverse().forEach((m) => lines.push([csvTxt(m.vatName || ''), csvTxt(m.start.replace('T', ' ')), csvTxt(m.end.replace('T', ' ')), csvTxt(m.delta >= 0 ? 'Pumped in' : 'Decanted'), csvNum(m.delta), L(m.delta), csvTxt(m.note)].join(',')));
+    }
+    saveFile(rName('csv'), '﻿' + lines.join('\r\n'), 'text/csv', false, $('rMsg'), vname() + ' reconciliation');
+  };
+  $('rPdf').onclick = () => {
+    const t = rTotals(); if (!t) { $('rMsg').textContent = 'Nothing to print.'; return; }
+    const u = 'kg', d = fDens();
+    const head = ['Date', 'Opening', 'Pumped in', 'Decanted', 'Closing', 'Variance'].concat(d > 0 ? ['Variance'] : []);
+    const units = ['', u, u, u, u, u].concat(d > 0 ? ['L'] : []);
+    const rows = rData.rows.map((r) => ({ cells: [shortD(r.date) + (r.noReadings ? ' (no readings)' : ''), fmt1(r.open), r.in ? fmt1(r.in) + ' (' + r.nIn + ')' : '-', r.out ? fmt1(r.out) + ' (' + r.nOut + ')' : '-', fmt1(r.close), signed(r.variance)].concat(d > 0 ? [signed(litF(r.variance), 0)] : []) }));
+    rows.push({ bold: true, cells: ['Total', fmt1(t.open), fmt1(t.in) + ' (' + t.nIn + ')', fmt1(t.out) + ' (' + t.nOut + ')', fmt1(t.close), signed(t.variance)].concat(d > 0 ? [signed(litF(t.variance), 0)] : []) });
+    const notes = [
+      { text: `Opening ${fmt1(t.open)} ${u}  + pumped in ${fmt1(t.in)}  - decanted ${fmt1(t.out)}  = expected ${fmt1(t.expected)} ${u}.   Actual ${fmt1(t.close)} ${u}.   Variance ${signed(t.variance)} ${u} ${ltF(t.variance, true)}`, bold: true },
+      { text: 'Variance = actual closing - (opening + pumped in - decanted). Weights from the load cells (gross weight).' + (d > 0 ? ' Litres at ' + d + ' kg/L.' : ''), size: 7.5 }
+    ];
+    if (rPeriod === 'day' && rMoves && rMoves.moves.length) {
+      notes.push({ text: 'Movements:', bold: true });
+      rMoves.moves.slice().reverse().forEach((m) => notes.push({ text: `${m.vatName ? m.vatName + '  ' : ''}${hm(m.start)}-${hm(m.end)}  ${m.delta >= 0 ? 'PUMPED IN' : 'DECANTED '}  ${signed(m.delta)} ${u} ${ltF(m.delta, true)}   ${m.note || ''}${m.whileOff ? ' (PC was off)' : ''}` }));
+    }
+    const pdf = window.makePdf(vname() + ' reconciliation - ' + rLabel(), printed(), head, units, rows, null, { leftCols: 1, notes });
+    saveFile(rName('pdf'), pdfB64(pdf), 'application/pdf', true, $('rMsg'), vname() + ' reconciliation (PDF)');
+  };
+  $('rShare').onclick = async () => {
+    const t = rTotals(); if (!t) { $('rMsg').textContent = 'Nothing to share.'; return; }
+    const u = 'kg';
+    const text = `${vname()} reconciliation\n${rLabel()}\n\nOpening: ${fmt1(t.open)} ${u} ${ltF(t.open)}\n+ Pumped in: ${fmt1(t.in)} ${u} ${ltF(t.in)} (${t.nIn})\n- Decanted: ${fmt1(t.out)} ${u} ${ltF(t.out)} (${t.nOut})\n= Expected: ${fmt1(t.expected)} ${u}\n${t.isToday ? 'Now' : 'Closing'}: ${fmt1(t.close)} ${u} ${ltF(t.close)}\nVariance: ${signed(t.variance)} ${u} ${ltF(t.variance, true)}`;
+    try {
+      if (isNative && C.Plugins && C.Plugins.Share) await C.Plugins.Share.share({ title: vname() + ' reconciliation', text, dialogTitle: 'Share' });
+      else if (navigator.share) await navigator.share({ title: vname() + ' reconciliation', text });
+      else { await navigator.clipboard.writeText(text); $('rMsg').textContent = '✔ Copied – paste it into WhatsApp or an email.'; }
+    } catch (e) { /* cancelled */ }
+  };
+
+  // ---------- tabs ----------
+  function showTab(t) {
+    tab = t;
+    document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
+    $('single').hidden = t !== 'live' || gridView; $('grid').hidden = t !== 'live' || !gridView;
+    ['moves', 'recon'].forEach((x) => { $('tab-' + x).hidden = x !== t; });
+    $('btnView').hidden = t !== 'live';
+    render();
+    if (t === 'live') loadToday(true);
+    if (t === 'moves') loadMoves();
+    if (t === 'recon') loadRecon();
+    window.scrollTo(0, 0);
+  }
+  $('tabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) showTab(b.dataset.tab); });
+  document.addEventListener('click', (e) => { const g = e.target.closest('[data-goto]'); if (g) showTab(g.dataset.goto); });
+  window.addEventListener('resize', () => { if (tab === 'live') drawChart(); });
+  function setVatFilter(v) { fVat = v; store.set('fvat', v); render(); if (tab === 'moves') loadMoves(); if (tab === 'recon') loadRecon(); }
+
 
   // ---------- vats: name, capacity, density, picture ----------
   function canEditVats() { return demo || (cfg && (cfg.canEdit || !!adminPw)); }
@@ -687,10 +1163,13 @@
   buildLed();
   showLed('888888');
   if ('serviceWorker' in navigator && window.isSecureContext && !isNative) navigator.serviceWorker.register('sw.js').catch(() => {});
+  setRange('today');
   setTimeout(() => {
-    poll().then(render);
+    poll().then(() => { if (demo) record(); render(); loadToday(true); });
     setInterval(() => { poll().then(() => { if (demo) record(); }); }, POLL_MS);
     setInterval(render, 200);
+    setInterval(() => { if (tab === 'live' && !gridView) loadToday(false); }, 5000);
+    setInterval(() => { if (tab === 'live' && !gridView) renderToday(); }, 1000);
   }, 600);
   if (!demo && !bridgeUrl) setTimeout(openSettings, 900);
 })();

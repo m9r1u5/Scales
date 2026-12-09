@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
@@ -74,7 +75,17 @@ namespace ScalesBridge
                         if (first.Length < 2) return;
                         string method = first[0].ToUpperInvariant();
                         string path = first[1];
-                        int q = path.IndexOf('?'); if (q >= 0) path = path.Substring(0, q);
+                        var qs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                        int q = path.IndexOf('?');
+                        if (q >= 0)
+                        {
+                            foreach (var kv in path.Substring(q + 1).Split('&'))
+                            {
+                                int e = kv.IndexOf('=');
+                                if (e > 0) qs[Uri.UnescapeDataString(kv.Substring(0, e))] = Uri.UnescapeDataString(kv.Substring(e + 1).Replace('+', ' '));
+                            }
+                            path = path.Substring(0, q);
+                        }
                         path = Uri.UnescapeDataString(path);
 
                         if (method == "OPTIONS") { Send(st, 204, "text/plain", new byte[0]); continue; }
@@ -102,6 +113,25 @@ namespace ScalesBridge
                                 catch (Exception ex) { msg = ex.Message; }
                             }
                             Send(st, 200, "application/json", JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, object> { { "ok", ok }, { "message", msg } }));
+                            continue;
+                        }
+                        if (method == "POST" && path == "/api/note")
+                        {
+                            var body = ReadBody(st, head);
+                            object res;
+                            try
+                            {
+                                using (var doc = JsonDocument.Parse(body))
+                                {
+                                    int vat = doc.RootElement.GetProperty("vat").GetInt32();
+                                    long id = doc.RootElement.GetProperty("id").GetInt64();
+                                    var tr = Program.TrackerFor(vat);
+                                    bool ok = tr != null && tr.SetNote(id, StrField(doc.RootElement, "note"));
+                                    res = new Dictionary<string, object> { { "ok", ok }, { "message", ok ? "Saved" : "Movement not found" } };
+                                }
+                            }
+                            catch { res = new Dictionary<string, object> { { "ok", false }, { "message", "Bad request" } }; }
+                            Send(st, 200, "application/json", JsonSerializer.SerializeToUtf8Bytes(res));
                             continue;
                         }
                         if (method == "POST" && path == "/api/vats")
@@ -169,6 +199,9 @@ namespace ScalesBridge
                         if (method != "GET" && method != "HEAD") { Send(st, 405, "text/plain", Encoding.UTF8.GetBytes("Read only")); continue; }
 
                         if (path == "/api/scales") Send(st, 200, "application/json", BuildJson());
+                        else if (path == "/api/moves") Send(st, 200, "application/json", JsonSerializer.SerializeToUtf8Bytes(MovesJson(qs), HistOpts));
+                        else if (path == "/api/days") Send(st, 200, "application/json", JsonSerializer.SerializeToUtf8Bytes(DaysJson(qs), HistOpts));
+                        else if (path == "/api/trend") Send(st, 200, "application/json", JsonSerializer.SerializeToUtf8Bytes(TrendJson(qs), HistOpts));
                         else if (path == "/api/ping") Send(st, 200, "application/json", Encoding.UTF8.GetBytes("{\"ok\":true}"));
                         else
                         {
@@ -202,6 +235,7 @@ namespace ScalesBridge
                 { "hasPassword", Admin.HasPassword },
                 { "comPorts", Program.ComPorts() },
                 { "source", src },
+                { "detect", Program.DetectCfg },
                 { "lineError", string.Join("; ", Program.Pollers.Select(p => p.LineError).Where(x => !string.IsNullOrEmpty(x))) },
                 { "running", Program.DemoMode ? "Demo mode (" + Program.DemoReason + ")" : "Reading the indicators" }
             };
@@ -235,11 +269,111 @@ namespace ScalesBridge
             src.Name = "Vats";
 
             var saved = Program.SavedConfig() ?? new BridgeConfig();
-            var cfg = new BridgeConfig { HttpPort = saved.HttpPort > 0 ? saved.HttpPort : 8090 };
+            var cfg = new BridgeConfig { HttpPort = saved.HttpPort > 0 ? saved.HttpPort : 8090, Detect = saved.Detect ?? new Detect() };
+            try
+            {
+                using (var doc = JsonDocument.Parse(body))
+                {
+                    JsonElement d;
+                    if (doc.RootElement.TryGetProperty("detect", out d) && d.ValueKind == JsonValueKind.Object)
+                    {
+                        cfg.Detect.MinMovement = NumField(d, "minMovement", cfg.Detect.MinMovement);
+                        cfg.Detect.RestBand = NumField(d, "restBand", cfg.Detect.RestBand);
+                        cfg.Detect.SettleSeconds = (int)NumField(d, "settleSeconds", cfg.Detect.SettleSeconds);
+                        cfg.Detect.Clamp();
+                    }
+                }
+            }
+            catch { }
             cfg.Sources.Add(src);
             foreach (var extra in saved.Sources.Skip(1)) cfg.Sources.Add(extra); // keep any extra lines set up by hand
             cfg.Save(Program.ConfigPath);
             return "Saved. " + Program.Reload(false) + ".";
+        }
+
+        // ---------------- movement history ----------------
+        static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+        static readonly JsonSerializerOptions HistOpts = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+
+        static void Range(Dictionary<string, string> qs, out DateTime from, out DateTime to)
+        {
+            from = DateTime.MinValue; to = DateTime.MinValue;
+            string a, b;
+            if (qs.TryGetValue("from", out a)) DateTime.TryParseExact(a, "yyyy-MM-dd", Inv, DateTimeStyles.None, out from);
+            if (qs.TryGetValue("to", out b)) DateTime.TryParseExact(b, "yyyy-MM-dd", Inv, DateTimeStyles.None, out to);
+            if (from == DateTime.MinValue) from = DateTime.Now.Date;
+            if (to == DateTime.MinValue) to = from;
+            if (to < from) { var t = to; to = from; from = t; }
+            if ((to - from).TotalDays > 400) from = to.AddDays(-400);
+        }
+
+        /// <summary>vat=all (or missing) gives every vat, otherwise one vat id.</summary>
+        static List<KeyValuePair<int, Tracker>> Pick(Dictionary<string, string> qs)
+        {
+            string v; int id;
+            var all = Program.Trackers.OrderBy(k => k.Key).ToList();
+            if (qs.TryGetValue("vat", out v) && int.TryParse(v, out id)) return all.Where(k => k.Key == id).ToList();
+            return all;
+        }
+
+        static double? LiveKg(int id)
+        {
+            var s = Program.All.FirstOrDefault(x => x.Id == id);
+            if (s == null) return null;
+            lock (s) return s.Online && s.Gross.HasValue ? s.Gross.Value / Math.Pow(10, s.Dp) : (double?)null;
+        }
+
+        static object MovesJson(Dictionary<string, string> qs)
+        {
+            DateTime from, to; Range(qs, out from, out to);
+            var list = new List<Movement>();
+            foreach (var kv in Pick(qs))
+                foreach (var m in kv.Value.Moves(from, to))
+                {
+                    list.Add(new Movement { Id = m.Id, Start = m.Start, End = m.End, StartWeight = m.StartWeight, EndWeight = m.EndWeight, Delta = m.Delta, Unit = m.Unit, WhileOff = m.WhileOff, Note = m.Note, Vat = kv.Key, VatName = Labels.Get(kv.Key, NameOf(kv.Key)) });
+                }
+            list = list.OrderByDescending(m => m.End).ToList();
+            return new Dictionary<string, object> { { "from", from.ToString("yyyy-MM-dd", Inv) }, { "to", to.ToString("yyyy-MM-dd", Inv) }, { "minMovement", Program.DetectCfg.MinMovement }, { "moves", list } };
+        }
+
+        static string NameOf(int id) { var s = Program.All.FirstOrDefault(x => x.Id == id); return s != null ? s.Name : "VAT " + (id + 1); }
+
+        static object DaysJson(Dictionary<string, string> qs)
+        {
+            DateTime from, to; Range(qs, out from, out to);
+            var picked = Pick(qs);
+            var sum = new List<Dictionary<string, object>>();
+            List<DayRow> total = null;
+            foreach (var kv in picked)
+            {
+                var rows = kv.Value.Days(from, to, LiveKg(kv.Key));
+                if (total == null) { total = rows; continue; }
+                // add this vat's figures to the running total (open/close only when every vat has a value)
+                for (int i = 0; i < total.Count && i < rows.Count; i++)
+                {
+                    var t = total[i]; var r = rows[i];
+                    t.Open = t.Open.HasValue && r.Open.HasValue ? t.Open + r.Open : null;
+                    t.Close = t.Close.HasValue && r.Close.HasValue ? t.Close + r.Close : null;
+                    t.In += r.In; t.Out += r.Out; t.NIn += r.NIn; t.NOut += r.NOut;
+                    t.NoReadings = t.NoReadings && r.NoReadings;
+                }
+            }
+            foreach (var r in total ?? new List<DayRow>())
+                sum.Add(new Dictionary<string, object> {
+                    { "date", r.Date }, { "open", Rd(r.Open) }, { "close", Rd(r.Close) }, { "in", Math.Round(r.In, 3) }, { "out", Math.Round(r.Out, 3) },
+                    { "nIn", r.NIn }, { "nOut", r.NOut }, { "variance", Rd(r.Variance) }, { "noReadings", r.NoReadings } });
+            return new Dictionary<string, object> { { "from", from.ToString("yyyy-MM-dd", Inv) }, { "to", to.ToString("yyyy-MM-dd", Inv) }, { "minMovement", Program.DetectCfg.MinMovement }, { "rows", sum } };
+        }
+        static double? Rd(double? v) { return v.HasValue ? Math.Round(v.Value, 3) : (double?)null; }
+
+        static object TrendJson(Dictionary<string, string> qs)
+        {
+            DateTime d = DateTime.MinValue; string a;
+            if (qs.TryGetValue("date", out a)) DateTime.TryParseExact(a, "yyyy-MM-dd", Inv, DateTimeStyles.None, out d);
+            if (d == DateTime.MinValue) d = DateTime.Now.Date;
+            var picked = Pick(qs);
+            var pts = picked.Count == 1 ? picked[0].Value.Trend(d).Select(p => new[] { p.min, Math.Round(p.w, 2) }).ToList() : new List<double[]>();
+            return new Dictionary<string, object> { { "date", d.ToString("yyyy-MM-dd", Inv) }, { "points", pts } };
         }
 
         static double NumField(JsonElement e, string name, double def)
@@ -330,6 +464,9 @@ namespace ScalesBridge
                     w.WriteString("bridge", Program.Version);
                     w.WriteBoolean("demo", Program.DemoMode);
                     w.WriteString("updateStatus", Updater.Status);
+                    w.WriteNumber("minMovement", Program.DetectCfg.MinMovement);
+                    w.WriteNumber("restBand", Program.DetectCfg.RestBand);
+                    w.WriteNumber("settleSeconds", Program.DetectCfg.SettleSeconds);
                     w.WriteNumber("time", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
                     w.WriteStartArray("scales");
                     foreach (var s in getScales())
@@ -363,6 +500,14 @@ namespace ScalesBridge
                             w.WriteNumber("reads", s.Reads);
                             w.WriteNumber("fails", s.Fails);
                             w.WriteNumber("address", s.Address);
+                            var trk = Program.TrackerFor(s.Id);
+                            if (trk != null)
+                            {
+                                var ms = trk.Status();
+                                w.WriteString("state", ms.state); w.WriteNumber("sofar", Math.Round(ms.sofar, 2)); w.WriteString("since", ms.since ?? "");
+                                var fl = trk.FlowPerMin();
+                                if (fl.HasValue) w.WriteNumber("flowPerMin", Math.Round(fl.Value, 1)); else w.WriteNull("flowPerMin");
+                            }
                             var vd = VatInfo.Get(s.Id);
                             // demo mode: show made-up vat sizes until real ones are entered
                             if (Program.DemoMode && vd.Cap <= 0) vd.Cap = s.Id == 0 ? 20000 : s.Id == 1 ? 12000 : 10000;
