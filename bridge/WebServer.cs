@@ -503,8 +503,8 @@ namespace ScalesBridge
                             var trk = Program.TrackerFor(s.Id);
                             if (trk != null)
                             {
-                                var ms = trk.Status();
-                                w.WriteString("state", ms.state); w.WriteNumber("sofar", Math.Round(ms.sofar, 2)); w.WriteString("since", ms.since ?? "");
+                                var mst = trk.Status();
+                                w.WriteString("state", mst.state); w.WriteNumber("sofar", Math.Round(mst.sofar, 2)); w.WriteString("since", mst.since ?? "");
                                 var fl = trk.FlowPerMin();
                                 if (fl.HasValue) w.WriteNumber("flowPerMin", Math.Round(fl.Value, 1)); else w.WriteNull("flowPerMin");
                             }
