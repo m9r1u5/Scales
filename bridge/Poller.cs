@@ -265,9 +265,17 @@ namespace ScalesBridge
         void DemoTick(ScaleState s)
         {
             double[] v;
-            if (!demo.TryGetValue(s.Id, out v)) { v = new double[] { 1500 + (s.Id * 2900) % 16000, s.Id % 2 == 0 ? 25 + s.Id * 3 : -(15 + s.Id * 2) }; demo[s.Id] = v; }
-            v[0] += v[1] * 0.2 + (rnd.NextDouble() - 0.5) * 1.5;
-            if (v[0] > 18000 || v[0] < 0) { v[1] = -v[1]; v[0] = Math.Max(0, v[0]); }
+            double cap = s.Id == 0 ? 20000 : s.Id == 1 ? 12000 : 10000;
+            if (!demo.TryGetValue(s.Id, out v))
+            {
+                double[] start = { 0.62, 0.35, 0.80, 0.12, 0.50, 0.92 };
+                double[] rate = { 22, -15, 0, 18, 0, -9 };
+                v = new double[] { cap * start[s.Id % 6], rate[s.Id % 6], 0 };
+                demo[s.Id] = v;
+            }
+            v[0] += v[1] * 0.05 + (rnd.NextDouble() - 0.5) * 0.4; // v[1] is kg per second x4
+            if (v[0] > cap * 0.95 || v[0] < cap * 0.05) { v[1] = -v[1]; }
+            if (rnd.NextDouble() < 0.002) v[1] = v[1] == 0 ? (rnd.NextDouble() < 0.5 ? 20 : -14) : 0; // start / stop pumping now and then
             lock (s)
             {
                 s.Unit = "kg"; s.Dp = 1; s.MotionBand = 3;

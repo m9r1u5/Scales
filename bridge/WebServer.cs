@@ -104,6 +104,31 @@ namespace ScalesBridge
                             Send(st, 200, "application/json", JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, object> { { "ok", ok }, { "message", msg } }));
                             continue;
                         }
+                        if (method == "POST" && path == "/api/vats")
+                        {
+                            var body = ReadBody(st, head);
+                            string msg; bool ok = false;
+                            string why = local ? null : Admin.Check(ip, JsonField(body, "password"));
+                            if (why != null) msg = why;
+                            else
+                            {
+                                try
+                                {
+                                    using (var doc = JsonDocument.Parse(body))
+                                        foreach (var v in doc.RootElement.GetProperty("vats").EnumerateArray())
+                                        {
+                                            int id = v.GetProperty("id").GetInt32();
+                                            JsonElement nm;
+                                            if (v.TryGetProperty("name", out nm) && nm.ValueKind == JsonValueKind.String) Labels.Set(id, nm.GetString());
+                                            VatInfo.Set(id, new VatDetails { Cap = NumField(v, "cap", 0), Dens = NumField(v, "dens", 0), Low = NumField(v, "low", 10), Style = StrField(v, "style") });
+                                        }
+                                    ok = true; msg = "Vats saved on the PC – all phones will show them.";
+                                }
+                                catch (Exception ex) { msg = "Could not save: " + ex.Message; }
+                            }
+                            Send(st, 200, "application/json", JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, object> { { "ok", ok }, { "message", msg } }));
+                            continue;
+                        }
                         if (method == "POST" && path == "/api/config")
                         {
                             var body = ReadBody(st, head);
@@ -168,7 +193,7 @@ namespace ScalesBridge
             {
                 var ports = Program.ComPorts();
                 src = new SourceConfig { Name = "Vats", Type = "demo", ComPort = ports.Length > 0 ? ports[0] : "COM3", Scales = new List<ScaleConfig>() };
-                for (int i = 1; i <= 6; i++) src.Scales.Add(new ScaleConfig { Name = "VAT " + i, Address = i });
+                for (int i = 0; i < 6; i++) src.Scales.Add(new ScaleConfig { Name = BridgeConfig.DefaultName(i), Address = i == 5 ? 9 : i + 1 });
             }
             var d = new Dictionary<string, object>
             {
@@ -204,7 +229,7 @@ namespace ScalesBridge
             {
                 var a = src.Scales[i].Address;
                 if (a < 0 || a > 247) throw new Exception("VAT " + (i + 1) + ": address must be 1 to 247");
-                src.Scales[i].Name = "VAT " + (i + 1);
+                src.Scales[i].Name = BridgeConfig.DefaultName(i);
             }
             if (src.TimeoutMs < 100 || src.TimeoutMs > 5000) src.TimeoutMs = type == "serial" ? 400 : 1000;
             src.Name = "Vats";
@@ -215,6 +240,18 @@ namespace ScalesBridge
             foreach (var extra in saved.Sources.Skip(1)) cfg.Sources.Add(extra); // keep any extra lines set up by hand
             cfg.Save(Program.ConfigPath);
             return "Saved. " + Program.Reload(false) + ".";
+        }
+
+        static double NumField(JsonElement e, string name, double def)
+        {
+            JsonElement x;
+            return e.TryGetProperty(name, out x) && x.ValueKind == JsonValueKind.Number ? x.GetDouble() : def;
+        }
+
+        static string StrField(JsonElement e, string name)
+        {
+            JsonElement x;
+            return e.TryGetProperty(name, out x) && x.ValueKind == JsonValueKind.String ? x.GetString() : "";
         }
 
         static string JsonField(string body, string name)
@@ -326,6 +363,11 @@ namespace ScalesBridge
                             w.WriteNumber("reads", s.Reads);
                             w.WriteNumber("fails", s.Fails);
                             w.WriteNumber("address", s.Address);
+                            var vd = VatInfo.Get(s.Id);
+                            // demo mode: show made-up vat sizes until real ones are entered
+                            if (Program.DemoMode && vd.Cap <= 0) vd.Cap = s.Id == 0 ? 20000 : s.Id == 1 ? 12000 : 10000;
+                            if (Program.DemoMode && vd.Dens <= 0) vd.Dens = 0.88;
+                            w.WriteNumber("cap", vd.Cap); w.WriteNumber("dens", vd.Dens); w.WriteNumber("low", vd.Low); w.WriteString("style", vd.Style);
                             w.WriteEndObject();
                         }
                     }

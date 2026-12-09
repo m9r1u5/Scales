@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1b1f24">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -23,44 +23,45 @@
 
 <nav class="chips" id="chips"></nav>
 
+<!-- ============ ONE VAT ============ -->
 <main id="single">
   <section class="panel" id="panel">
     <div class="led-window">
+      <div class="led-name" id="ledName"></div>
       <div class="led-digits" id="ledDigits"></div>
       <div class="led-unit" id="ledUnit">kg</div>
     </div>
     <div class="status-row">
-      <span class="st" id="stSP1">SP1</span>
-      <span class="st" id="stSP2">SP2</span>
-      <span class="st" id="stSP3">SP3</span>
-      <span class="st" id="stSP4">SP4</span>
-      <span class="st" id="stZero">▸0◂</span>
+      <span class="st" id="stStable">STAB</span>
+      <span class="st" id="stZero">ZERO</span>
       <span class="st" id="stNet">NET</span>
-      <span class="st" id="stMotion">◣◢</span>
-    </div>
-
-    <div class="lower">
-      <div class="lcd" id="lcd">
-        <div class="lcd-page" id="lcdPage"></div>
-        <div class="lcd-tabs">
-          <span data-pg="1" class="pg">PG1</span>
-          <span data-pg="2" class="pg">PG2</span>
-          <span data-pg="3" class="pg">PG3</span>
-        </div>
-      </div>
-      <div class="keys">
-        <button class="key" data-pg="1">PG1</button>
-        <button class="key" data-pg="2">PG2</button>
-        <button class="key" data-pg="3">PG3</button>
-        <button class="key" id="kGN"><b>G/N</b><small>gross/net</small></button>
-        <button class="key" id="kDisp"><b>DISP</b><small>min/max</small></button>
-        <button class="key" id="kHold"><b>HOLD</b><small>freeze</small></button>
-      </div>
+      <span class="st" id="stIn">▲ IN</span>
+      <span class="st" id="stOut">▼ OUT</span>
     </div>
   </section>
-  <p class="hint" id="hint">Swipe left or right on the display to change vat.</p>
+
+  <div class="state off" id="state" hidden></div>
+
+  <section class="card tankcard">
+    <svg id="vat" viewBox="0 0 170 300" role="img" aria-label="Vat"></svg>
+    <div class="tankinfo">
+      <div><div class="lbl">In the vat</div><div class="pct" id="vPct">–</div></div>
+      <div class="tile"><div class="lbl" id="vWLbl">Product</div><b id="vW">–</b></div>
+      <div class="tile"><div class="lbl">Room for</div><b id="vRoom">–</b></div>
+      <div class="tile"><div class="lbl">Capacity</div><b id="vCap">–</b></div>
+      <div class="chip" id="vChip"><span id="vChipT">–</span><small id="vChipS"></small></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h3>Weight – last 30 minutes <span class="small" id="chartNow"></span></h3>
+    <canvas id="chart" height="160"></canvas>
+    <p class="small" id="chartNote"></p>
+  </section>
+  <p class="hint">Swipe the display left or right to change vat.</p>
 </main>
 
+<!-- ============ ALL VATS ============ -->
 <main id="grid" hidden></main>
 
 <div class="modal" id="settings" hidden>
@@ -131,11 +132,14 @@
       </div>
       <hr>
     </div>
-    <h3 class="sub">Vat names</h3>
-    <p class="small">Give each vat your own label, e.g. B1. Leave empty to go back to the original name.</p>
-    <div id="names"></div>
-    <button id="btnNames" class="btn wide">Save names</button>
-    <p class="small" id="namesResult"></p>
+    <h3 class="sub">Vats</h3>
+    <p class="small" id="vatsNote">Name, size and picture for each vat. Capacity is the full weight of product the vat holds; density (kg/L) turns kg into litres – leave 0 to hide litres.</p>
+    <div id="vatsLock" class="lockbox" hidden>
+      <p class="small">Enter the admin password above (Connection → Unlock) to change the vats.</p>
+    </div>
+    <div id="vatRows"></div>
+    <button id="btnVats" class="btn primary wide">Save vats</button>
+    <p class="small" id="vatsResult"></p>
     <hr>
     <div class="about">
       <div>Version <b id="ver"></b></div>

@@ -92,6 +92,7 @@ namespace ScalesBridge
             Updater.CleanupOld();
             Labels.Load(dir);
             Admin.Load(dir);
+            VatInfo.Load(dir);
 
             var web = new WebServer(HttpPort, () => All);
             try { web.Start(); }

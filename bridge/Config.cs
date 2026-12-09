@@ -32,6 +32,9 @@ namespace ScalesBridge
             File.WriteAllText(path, JsonSerializer.Serialize(this, Opts));
         }
 
+        public static readonly string[] PlantNames = { "B1", "B2", "B3", "B4", "B5", "B9" };
+        public static string DefaultName(int i) { return i < PlantNames.Length ? PlantNames[i] : "VAT " + (i + 1); }
+
         public static BridgeConfig Example()
         {
             var c = new BridgeConfig();
@@ -47,12 +50,12 @@ namespace ScalesBridge
                 StopBits = 1,
                 Scales = new List<ScaleConfig>
                 {
-                    new ScaleConfig { Name = "VAT 1", Address = 1 },
-                    new ScaleConfig { Name = "VAT 2", Address = 2 },
-                    new ScaleConfig { Name = "VAT 3", Address = 3 },
-                    new ScaleConfig { Name = "VAT 4", Address = 4 },
-                    new ScaleConfig { Name = "VAT 5", Address = 5 },
-                    new ScaleConfig { Name = "VAT 6", Address = 6 }
+                    new ScaleConfig { Name = "B1", Address = 1 },
+                    new ScaleConfig { Name = "B2", Address = 2 },
+                    new ScaleConfig { Name = "B3", Address = 3 },
+                    new ScaleConfig { Name = "B4", Address = 4 },
+                    new ScaleConfig { Name = "B5", Address = 5 },
+                    new ScaleConfig { Name = "B9", Address = 9 }
                 }
             });
             return c;
@@ -67,12 +70,12 @@ namespace ScalesBridge
                 Type = "demo",
                 Scales = new List<ScaleConfig>
                 {
-                    new ScaleConfig { Name = "VAT 1", Address = 1 },
-                    new ScaleConfig { Name = "VAT 2", Address = 2 },
-                    new ScaleConfig { Name = "VAT 3", Address = 3 },
-                    new ScaleConfig { Name = "VAT 4", Address = 4 },
-                    new ScaleConfig { Name = "VAT 5", Address = 5 },
-                    new ScaleConfig { Name = "VAT 6", Address = 6 }
+                    new ScaleConfig { Name = "B1", Address = 1 },
+                    new ScaleConfig { Name = "B2", Address = 2 },
+                    new ScaleConfig { Name = "B3", Address = 3 },
+                    new ScaleConfig { Name = "B4", Address = 4 },
+                    new ScaleConfig { Name = "B5", Address = 5 },
+                    new ScaleConfig { Name = "B9", Address = 9 }
                 }
             });
             return c;
