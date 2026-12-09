@@ -72,7 +72,8 @@ jobs:
         working-directory: app/android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          # retry once: GitHub's build machines sometimes fail a Gradle download
+          ./gradlew assembleDebug --no-daemon || (sleep 20 && ./gradlew assembleDebug --no-daemon --refresh-dependencies)
           cp app/build/outputs/apk/debug/app-debug.apk $GITHUB_WORKSPACE/Scales.apk
           # stop here if the APK isn't signed with the fixed key (phones would refuse the update)
           keytool -printcert -jarfile $GITHUB_WORKSPACE/Scales.apk | tee /tmp/cert.txt
