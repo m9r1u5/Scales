@@ -41,6 +41,7 @@ If the RS485 port is already used for something else (e.g. a big remote display)
 Double‑click **ScalesBridge.exe**. With nothing set up it runs in demo mode and opens the screen in your browser.
 Then open ⚙ **Settings → Connection** on the PC and choose the protocol:
 
+* **Each vat has its own network display**: one row per vat with its IP address, MAC address, port 502 and Unit ID. **Scan network** lists every device on the network (IP, MAC, and whether it answers Modbus) so you can pick which display belongs to which vat. If a display gets a new IP address, the PC program finds it again by its MAC address and remembers the new IP.
 * **Modbus RTU – RS485 (COM port)**: USB‑to‑RS485 converter on the PC
 * **Modbus TCP (network)**: an indicator with a network port, or a Modbus TCP‑to‑RTU gateway (Unit ID = indicator address)
 * **Modbus RTU over TCP**: RS485‑to‑Ethernet converter in transparent mode

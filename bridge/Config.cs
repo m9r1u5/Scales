@@ -6,6 +6,8 @@ namespace ScalesBridge
     public class BridgeConfig
     {
         public int HttpPort { get; set; } = 8090;
+        /// <summary>network = each vat has its own display on the network; line = all vats on one RS485 line or gateway; demo.</summary>
+        public string Mode { get; set; } = "line";
         public List<SourceConfig> Sources { get; set; } = new List<SourceConfig>();
         /// <summary>How movements (pumped in / decanted) are detected – the same for every vat.</summary>
         public Detect Detect { get; set; } = new Detect();
@@ -101,6 +103,8 @@ namespace ScalesBridge
         public int StopBits { get; set; } = 1;
 
         public string Host { get; set; }
+        /// <summary>MAC address of a network display – used to find it again if its IP address changes.</summary>
+        public string Mac { get; set; }
         public int Port { get; set; } = 502;
 
         public int TimeoutMs { get; set; } = 400;

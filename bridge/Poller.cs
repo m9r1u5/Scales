@@ -59,7 +59,7 @@ namespace ScalesBridge
             {
                 case "demo": return "Demo (simulated)";
                 case "tcp-rtu": return $"Gateway {cfg.Host}:{cfg.Port} (RTU)";
-                case "modbus-tcp": return $"Network {cfg.Host}:{cfg.Port} (Modbus TCP)";
+                case "modbus-tcp": return $"{cfg.Name}: {(string.IsNullOrEmpty(cfg.Host) ? "(no IP yet)" : cfg.Host)}:{cfg.Port}" + (string.IsNullOrEmpty(cfg.Mac) ? "" : "  MAC " + NetFinder.NormMac(cfg.Mac));
                 default: return $"{cfg.ComPort} {cfg.Baud} {cfg.DataBits}{((cfg.Parity ?? "") + "N").Substring(0, 1).ToUpperInvariant()}{cfg.StopBits}";
             }
         }
@@ -73,6 +73,29 @@ namespace ScalesBridge
 
         public void Stop() { running = false; }
         public void Join(int ms) { try { thread?.Join(ms); } catch { } }
+
+        DateTime nextMacTry = DateTime.MinValue;
+        static DateTime nextSweep = DateTime.MinValue;
+        /// <summary>A network display that stopped answering may have been given a new IP address: look its MAC up.</summary>
+        bool TryFindByMac()
+        {
+            if (string.IsNullOrEmpty(cfg.Mac) || !(cfg.Type == "modbus-tcp" || cfg.Type == "tcp-rtu")) return false;
+            if (DateTime.UtcNow < nextMacTry) return false;
+            nextMacTry = DateTime.UtcNow.AddSeconds(30);
+            var ip = NetFinder.IpForMac(cfg.Mac, true);
+            if (ip == null && DateTime.UtcNow >= nextSweep)
+            {
+                // not in the PC's ARP table: ping the local network once so the display shows up, then look again
+                nextSweep = DateTime.UtcNow.AddMinutes(5);
+                try { NetFinder.Scan(); } catch { }
+                ip = NetFinder.IpForMac(cfg.Mac, true);
+            }
+            if (ip == null || ip == cfg.Host) return false;
+            Program.Log((Scales.Count > 0 ? Labels.Get(Scales[0].Id, Scales[0].Name) : cfg.Name) + "  found at new IP " + ip + " (MAC " + NetFinder.NormMac(cfg.Mac) + ")");
+            cfg.Host = ip;
+            Program.SaveHost(cfg.Mac, ip);
+            return true;
+        }
 
         IModbus MakeBus()
         {
@@ -93,6 +116,10 @@ namespace ScalesBridge
 
                 try
                 {
+                    if ((cfg.Type == "modbus-tcp" || cfg.Type == "tcp-rtu") && string.IsNullOrWhiteSpace(cfg.Host))
+                    {
+                        if (!TryFindByMac()) throw new IOException(string.IsNullOrEmpty(cfg.Mac) ? "No IP address set" : "No IP address – MAC not seen on the network yet");
+                    }
                     if (bus == null) bus = MakeBus();
                     if (!bus.IsOpen) bus.Open();
                     LineError = "";
@@ -100,6 +127,7 @@ namespace ScalesBridge
                 catch (Exception e)
                 {
                     LineError = e.Message;
+                    if (TryFindByMac()) { try { bus?.Dispose(); } catch { } bus = null; Thread.Sleep(200); continue; }
                     foreach (var s in Scales) MarkFail(s, "Line: " + e.Message);
                     try { bus?.Dispose(); } catch { }
                     bus = null;
@@ -215,26 +243,30 @@ namespace ScalesBridge
         void PollGmt(ScaleState s)
         {
             byte a = (byte)s.Address;
-            // 10 gross, 12 net, 14 tare (32-bit signed integers)
-            var w = bus.ReadHolding(a, 10, 6);
+            // 0-1 displayed weight, 2 status bits (1 stable, 2 zero, 8 overload), 10 gross, 12 net, 14 tare (32-bit signed)
+            ushort[] w;
+            bool haveStatus = true;
+            try { w = bus.ReadHolding(a, 0, 16); }
+            catch (ModbusException) { haveStatus = false; var g = bus.ReadHolding(a, 10, 6); w = new ushort[16]; Array.Copy(g, 0, w, 10, 6); }
             if (Slow(s))
             {
                 var conf = Optional(s, "conf", 100, 4);
                 if (conf != null) lock (s)
                     {
                         int u = I32(conf, 0), dp = I32(conf, 2);
-                        s.Unit = u >= 0 && u < GmtUnits.Length ? GmtUnits[u] : "";
+                        s.Unit = u >= 0 && u < GmtUnits.Length ? GmtUnits[u] : "kg";
                         s.Dp = Math.Max(0, Math.Min(dp, 4));
                         s.MotionBand = 2;
                     }
             }
             lock (s)
             {
-                s.Gross = I32(w, 0); s.Net = I32(w, 2); s.Tare = I32(w, 4);
+                s.Gross = I32(w, 10); s.Net = I32(w, 12); s.Tare = I32(w, 14);
                 // this instrument has no min/max registers: track them in the bridge
                 s.Min = s.Min.HasValue ? Math.Min(s.Min.Value, s.Gross.Value) : s.Gross;
                 s.Max = s.Max.HasValue ? Math.Max(s.Max.Value, s.Gross.Value) : s.Gross;
                 Ok(s);
+                if (haveStatus) s.Stable = (w[2] & 1) != 0;
             }
         }
 

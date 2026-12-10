@@ -175,6 +175,23 @@ namespace ScalesBridge
 
         public static string[] ComPorts() { return SafePorts(); }
 
+        /// <summary>Remember a display's new IP address (found by its MAC) in scales.json.</summary>
+        public static void SaveHost(string mac, string ip)
+        {
+            lock (reloadLock)
+            {
+                try
+                {
+                    var c = SavedConfig(); if (c == null) return;
+                    bool changed = false;
+                    foreach (var src in c.Sources)
+                        if (NetFinder.NormMac(src.Mac) != "" && NetFinder.NormMac(src.Mac) == NetFinder.NormMac(mac) && src.Host != ip) { src.Host = ip; changed = true; }
+                    if (changed) c.Save(ConfigPath);
+                }
+                catch { }
+            }
+        }
+
         static string PortList()
         {
             try { var p = SerialPort.GetPortNames(); return p.Length == 0 ? "(none found)" : string.Join(", ", p); }

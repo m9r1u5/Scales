@@ -695,7 +695,9 @@
     const t = $('cfType').value;
     document.querySelectorAll('.cf-serial').forEach((e) => { e.hidden = t !== 'serial'; });
     document.querySelectorAll('.cf-tcp').forEach((e) => { e.hidden = !(t === 'modbus-tcp' || t === 'tcp-rtu'); });
-    document.querySelectorAll('.cf-hw').forEach((e) => { e.hidden = t === 'demo'; });
+    document.querySelectorAll('.cf-hw').forEach((e) => { e.hidden = t === 'demo' || t === 'network'; });
+    document.querySelectorAll('.cf-line').forEach((e) => { e.hidden = t === 'demo' || t === 'network'; });
+    document.querySelectorAll('.cf-net').forEach((e) => { e.hidden = t !== 'network'; });
     $('cfAddrHelp').textContent = t === 'modbus-tcp' ? 'Unit ID of each indicator (the RS485 address behind a Modbus TCP gateway, 1–247).' : 'Address of each indicator (1–247), as set on the indicator.';
   }
   function vatStatus(i) {
@@ -715,10 +717,64 @@
     document.querySelectorAll('[data-st]').forEach((e) => { const h = vatStatus(+e.dataset.st); if (e.innerHTML !== h) e.innerHTML = h; });
   }, 1000);
   let adminPw = '';
+  let cfNet = [];
+  const vName = (i) => (scales.find((x) => x.id === i) || {}).name || PLANT[i] || 'VAT ' + (i + 1);
+  function renderNetRows(lock) {
+    const dis = lock ? 'disabled' : '';
+    $('cfNet').innerHTML = cfNet.map((v, i) => `<div class="vset" data-i="${i}">
+      <div class="hd"><b style="font-size:16px;min-width:44px">${esc(vName(i))}</b>
+        <label>IP address <input class="nHost" value="${esc(v.host || '')}" placeholder="192.168.0.10${i + 1}" inputmode="decimal" autocomplete="off" ${dis}></label>
+        <button class="nDel" ${lock || cfNet.length < 2 ? 'disabled' : ''} style="flex:0 0 40px;height:40px;border-radius:8px;border:1px solid #39424c;background:#262c33">✕</button></div>
+      <div class="g3 w1">
+        <label>MAC address <input class="nMac" value="${esc(v.mac || '')}" placeholder="00-1A-2B-3C-4D-5E" autocomplete="off" ${dis}></label>
+        <label>Port <input class="nPort" value="${v.port || 502}" inputmode="numeric" ${dis}></label>
+        <label>Unit ID <input class="nUnit" value="${v.unit === undefined ? 1 : v.unit}" inputmode="numeric" ${dis}></label>
+      </div>
+      <label>Indicator <select class="nDrv" ${dis}>
+        <option value="gmt" ${v.driver !== 'wall' ? 'selected' : ''}>Network indicator (same as DS3)</option>
+        <option value="wall" ${v.driver === 'wall' ? 'selected' : ''}>Wall mount indicator register map</option>
+      </select></label>
+      <div data-st="${i}">${vatStatus(i)}</div></div>`).join('');
+  }
+  $('cfNet').addEventListener('input', (e) => {
+    const r = e.target.closest('.vset'); if (!r) return; const v = cfNet[+r.dataset.i];
+    if (e.target.classList.contains('nHost')) v.host = e.target.value.trim();
+    if (e.target.classList.contains('nMac')) v.mac = e.target.value.trim();
+    if (e.target.classList.contains('nPort')) v.port = +e.target.value || 502;
+    if (e.target.classList.contains('nUnit')) v.unit = +e.target.value || 0;
+  });
+  $('cfNet').addEventListener('change', (e) => { const r = e.target.closest('.vset'); if (r && e.target.classList.contains('nDrv')) cfNet[+r.dataset.i].driver = e.target.value; });
+  $('cfNet').addEventListener('click', (e) => { const r = e.target.closest('.vset'); if (r && e.target.classList.contains('nDel')) { cfNet.splice(+r.dataset.i, 1); renderNetRows(false); } });
+  $('cfNetAdd').onclick = () => { cfNet.push({ host: '', mac: '', port: 502, unit: 1, driver: 'gmt' }); renderNetRows(false); };
+  let scanFound = [];
+  $('cfScan').onclick = async () => {
+    const msg = $('cfScanMsg');
+    msg.textContent = 'Scanning the network… (about 10 seconds)'; $('cfScanList').innerHTML = '';
+    try {
+      const r = await fetch(baseUrl(bridgeUrl) + '/api/scan', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ password: adminPw }) });
+      const j = await r.json();
+      if (!j.ok) { msg.textContent = '✖ ' + (j.message || 'Scan failed'); return; }
+      scanFound = j.found || [];
+      const mb = scanFound.filter((f) => f.modbus).length;
+      msg.textContent = `Found ${scanFound.length} device(s), ${mb} answering Modbus (port 502). Pick which vat each display belongs to.`;
+      const opts = cfNet.map((v, i) => `<option value="${i}">${esc(vName(i))}</option>`).join('');
+      $('cfScanList').innerHTML = scanFound.map((f, k) => `<div class="scanrow ${f.modbus ? 'mb' : ''}">
+        <div><b>${esc(f.ip)}</b> ${f.modbus ? '<span class="pill">Modbus ✓</span>' : ''}<br><small>${esc(f.mac || 'MAC unknown')}${f.vat ? ' · now ' + esc(f.vat) : ''}</small></div>
+        <select data-k="${k}"><option value="">Use for…</option>${opts}</select></div>`).join('');
+    } catch (e) { msg.textContent = '✖ Could not reach the PC program (an update may be needed).'; }
+  };
+  $('cfScanList').addEventListener('change', (e) => {
+    const k = e.target.dataset.k; if (k === undefined || e.target.value === '') return;
+    const f = scanFound[+k], v = cfNet[+e.target.value];
+    v.host = f.ip; if (f.mac) v.mac = f.mac;
+    renderNetRows(false);
+    $('cfScanMsg').textContent = `✔ ${f.ip} set for ${vName(+e.target.value)} – press Save connection.`;
+  });
   function lockConn(lock) {
     $('cfFields').querySelectorAll('select,input,button').forEach((e) => { e.disabled = lock; });
     $('cfSave').hidden = lock;
     renderVatRows(lock);
+    renderNetRows(lock);
   }
   $('cfVats').addEventListener('input', (e) => { if (e.target.dataset.i !== undefined) cfVats[+e.target.dataset.i] = e.target.value.replace(/\D/g, ''); });
   $('cfVats').addEventListener('click', (e) => { const d = e.target.dataset.del; if (d !== undefined) { cfVats.splice(+d, 1); renderVatRows(false); } });
@@ -733,7 +789,9 @@
       cfg = j;
       const src = j.source || {};
       $('connRunning').textContent = 'Now: ' + (j.running || '');
-      $('cfType').value = src.type || 'serial';
+      $('cfType').value = j.mode === 'network' ? 'network' : (src.type || 'serial');
+      cfNet = (j.vats || []).map((v) => Object.assign({}, v));
+      if (!cfNet.length) cfNet = [0, 1, 2, 3, 4, 5].map(() => ({ host: '', mac: '', port: 502, unit: 1, driver: 'gmt' }));
       $('cfDriver').value = src.driver || 'wall';
       const ports = [...new Set([...(j.comPorts || []), src.comPort].filter(Boolean))];
       $('cfCom').innerHTML = ports.map((p) => `<option ${p === src.comPort ? 'selected' : ''}>${esc(p)}</option>`).join('') || '<option value="">No COM ports found</option>';
@@ -793,7 +851,12 @@
       scales: cfVats.map((a) => ({ address: +a || 0 })),
       detect: { minMovement: numIn($('cfMin')) || 20, restBand: numIn($('cfBand')) || 5, settleSeconds: Math.round(numIn($('cfSettle'))) || 30 }
     };
-    if (body.type !== 'demo' && body.scales.some((x) => x.address < 1 || x.address > 247)) { out.textContent = '✖ Every vat needs an address from 1 to 247.'; return; }
+    if (body.type === 'network') {
+      body.mode = 'network';
+      body.vats = cfNet.map((v) => ({ host: (v.host || '').trim(), mac: (v.mac || '').trim(), port: +v.port || 502, unit: +v.unit, driver: v.driver || 'gmt' }));
+      const bad = body.vats.findIndex((v) => !v.host && !v.mac);
+      if (bad >= 0) { out.textContent = `✖ ${vName(bad)}: enter its IP address (or MAC address).`; return; }
+    } else if (body.type !== 'demo' && body.scales.some((x) => x.address < 1 || x.address > 247)) { out.textContent = '✖ Every vat needs an address from 1 to 247.'; return; }
     out.textContent = 'Saving…';
     try {
       const r = await fetch(baseUrl(bridgeUrl) + '/api/config', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(body) });

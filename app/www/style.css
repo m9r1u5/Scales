@@ -186,3 +186,11 @@ summary{cursor:pointer;font-size:14px;font-weight:600;padding:4px 0}
 .vset input,.vset select{padding:8px;font-size:15px}
 
 .vtag{display:inline-block;background:#ff3b30;color:#fff;border-radius:6px;padding:0 6px;font-size:12px;margin-right:4px}
+
+.scanrow{display:flex;align-items:center;gap:10px;background:#0f1215;border:1px solid #2a3037;border-radius:10px;padding:8px 10px;margin:6px 0}
+.scanrow>div{flex:1;min-width:0}
+.scanrow small{color:#8b96a1}
+.scanrow select{flex:0 0 120px;margin:0;padding:8px}
+.scanrow.mb{border-color:#2e7d4f}
+.pill{display:inline-block;background:#1e5134;color:#7dffb0;border-radius:8px;padding:0 6px;font-size:11px}
+.vset .g3.w1{grid-template-columns:2.2fr 1fr 1fr}

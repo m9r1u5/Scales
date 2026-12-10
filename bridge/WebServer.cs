@@ -115,6 +115,28 @@ namespace ScalesBridge
                             Send(st, 200, "application/json", JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, object> { { "ok", ok }, { "message", msg } }));
                             continue;
                         }
+                        if (method == "POST" && path == "/api/scan")
+                        {
+                            var body = ReadBody(st, head);
+                            string why = local ? null : Admin.Check(ip, JsonField(body, "password"));
+                            object res;
+                            if (why != null) res = new Dictionary<string, object> { { "ok", false }, { "message", why } };
+                            else
+                            {
+                                var found = NetFinder.Scan();
+                                // say which vat each display already belongs to
+                                var saved = Program.SavedConfig();
+                                if (saved != null)
+                                    foreach (var f in found)
+                                    {
+                                        var src = saved.Sources.FirstOrDefault(x => x.Host == f.Ip || (NetFinder.NormMac(x.Mac) != "" && NetFinder.NormMac(x.Mac) == f.Mac));
+                                        if (src != null && src.Scales.Count > 0) f.Vat = Labels.Get(Program.All.FirstOrDefault(a => a.Name == src.Scales[0].Name)?.Id ?? -1, src.Scales[0].Name);
+                                    }
+                                res = new Dictionary<string, object> { { "ok", true }, { "found", found } };
+                            }
+                            Send(st, 200, "application/json", JsonSerializer.SerializeToUtf8Bytes(res, CfgOpts));
+                            continue;
+                        }
                         if (method == "POST" && path == "/api/note")
                         {
                             var body = ReadBody(st, head);
@@ -222,21 +244,35 @@ namespace ScalesBridge
         {
             var saved = Program.SavedConfig();
             var src = saved != null && saved.Sources.Count > 0 ? saved.Sources[0] : null;
+            string mode = saved == null ? "network" : (saved.Mode ?? "line");
+            if (saved != null && src != null && string.Equals(src.Type, "demo", StringComparison.OrdinalIgnoreCase)) mode = "demo";
             if (src == null)
             {
                 var ports = Program.ComPorts();
-                src = new SourceConfig { Name = "Vats", Type = "demo", ComPort = ports.Length > 0 ? ports[0] : "COM3", Scales = new List<ScaleConfig>() };
+                src = new SourceConfig { Name = "Vats", Type = "serial", ComPort = ports.Length > 0 ? ports[0] : "COM3", Scales = new List<ScaleConfig>() };
                 for (int i = 0; i < 6; i++) src.Scales.Add(new ScaleConfig { Name = BridgeConfig.DefaultName(i), Address = i == 5 ? 9 : i + 1 });
             }
+            // network mode: one display per vat
+            var vats = new List<Dictionary<string, object>>();
+            if (saved != null && mode == "network")
+            {
+                foreach (var x in saved.Sources)
+                    foreach (var sc in x.Scales)
+                        vats.Add(new Dictionary<string, object> { { "host", x.Host ?? "" }, { "port", x.Port }, { "mac", NetFinder.NormMac(x.Mac) }, { "unit", sc.Address }, { "driver", x.Driver ?? "gmt" } });
+            }
+            if (vats.Count == 0)
+                for (int i = 0; i < 6; i++) vats.Add(new Dictionary<string, object> { { "host", "" }, { "port", 502 }, { "mac", "" }, { "unit", 1 }, { "driver", "gmt" } });
             var d = new Dictionary<string, object>
             {
                 { "canEdit", local },
                 { "isPc", local },
                 { "hasPassword", Admin.HasPassword },
                 { "comPorts", Program.ComPorts() },
+                { "mode", mode },
                 { "source", src },
+                { "vats", vats },
                 { "detect", Program.DetectCfg },
-                { "lineError", string.Join("; ", Program.Pollers.Select(p => p.LineError).Where(x => !string.IsNullOrEmpty(x))) },
+                { "lineError", string.Join("; ", Program.Pollers.Select(p => p.LineError).Where(x => !string.IsNullOrEmpty(x)).Distinct()) },
                 { "running", Program.DemoMode ? "Demo mode (" + Program.DemoReason + ")" : "Reading the indicators" }
             };
             return JsonSerializer.SerializeToUtf8Bytes(d, CfgOpts);
@@ -244,6 +280,9 @@ namespace ScalesBridge
 
         static string SaveConfig(string body)
         {
+            string mode = "";
+            try { using (var doc = JsonDocument.Parse(body)) mode = StrField(doc.RootElement, "mode"); } catch { }
+            if (mode == "network") return SaveNetwork(body);
             var src = JsonSerializer.Deserialize<SourceConfig>(body, CfgOpts);
             if (src == null) throw new Exception("No settings received");
             var type = (src.Type ?? "").ToLowerInvariant();
@@ -269,7 +308,7 @@ namespace ScalesBridge
             src.Name = "Vats";
 
             var saved = Program.SavedConfig() ?? new BridgeConfig();
-            var cfg = new BridgeConfig { HttpPort = saved.HttpPort > 0 ? saved.HttpPort : 8090, Detect = saved.Detect ?? new Detect() };
+            var cfg = new BridgeConfig { HttpPort = saved.HttpPort > 0 ? saved.HttpPort : 8090, Detect = saved.Detect ?? new Detect(), Mode = type == "demo" ? "demo" : "line" };
             try
             {
                 using (var doc = JsonDocument.Parse(body))
@@ -286,7 +325,7 @@ namespace ScalesBridge
             }
             catch { }
             cfg.Sources.Add(src);
-            foreach (var extra in saved.Sources.Skip(1)) cfg.Sources.Add(extra); // keep any extra lines set up by hand
+            if (saved.Mode != "network") foreach (var extra in saved.Sources.Skip(1)) cfg.Sources.Add(extra); // keep any extra lines set up by hand
             cfg.Save(Program.ConfigPath);
             return "Saved. " + Program.Reload(false) + ".";
         }
@@ -396,6 +435,54 @@ namespace ScalesBridge
                     return doc.RootElement.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : "";
             }
             catch { return ""; }
+        }
+
+        static void ReadDetect(JsonElement root, Detect det)
+        {
+            JsonElement d;
+            if (root.TryGetProperty("detect", out d) && d.ValueKind == JsonValueKind.Object)
+            {
+                det.MinMovement = NumField(d, "minMovement", det.MinMovement);
+                det.RestBand = NumField(d, "restBand", det.RestBand);
+                det.SettleSeconds = (int)NumField(d, "settleSeconds", det.SettleSeconds);
+                det.Clamp();
+            }
+        }
+
+        /// <summary>Each vat has its own display on the network: one connection per vat.</summary>
+        static string SaveNetwork(string body)
+        {
+            var saved = Program.SavedConfig() ?? new BridgeConfig();
+            var cfg = new BridgeConfig { HttpPort = saved.HttpPort > 0 ? saved.HttpPort : 8090, Detect = saved.Detect ?? new Detect(), Mode = "network" };
+            using (var doc = JsonDocument.Parse(body))
+            {
+                ReadDetect(doc.RootElement, cfg.Detect);
+                JsonElement vats;
+                if (!doc.RootElement.TryGetProperty("vats", out vats) || vats.ValueKind != JsonValueKind.Array || vats.GetArrayLength() == 0) throw new Exception("Add at least one vat");
+                if (vats.GetArrayLength() > 32) throw new Exception("Maximum 32 vats");
+                int i = 0;
+                foreach (var v in vats.EnumerateArray())
+                {
+                    string host = StrField(v, "host").Trim(), macIn = StrField(v, "mac").Trim();
+                    string mac = NetFinder.NormMac(macIn);
+                    string nm = BridgeConfig.DefaultName(i);
+                    if (macIn != "" && mac == "") throw new Exception(nm + ": MAC address should look like 00-1A-2B-3C-4D-5E");
+                    IPAddress ipa;
+                    if (host != "" && !IPAddress.TryParse(host, out ipa)) throw new Exception(nm + ": IP address should look like 192.168.0.101");
+                    if (host == "" && mac == "") throw new Exception(nm + ": enter the IP address (or the MAC address so it can be found)");
+                    int port = (int)NumField(v, "port", 502); if (port <= 0 || port > 65535) port = 502;
+                    int unit = (int)NumField(v, "unit", 1); if (unit < 0 || unit > 247) throw new Exception(nm + ": Unit ID must be 0 to 247");
+                    var drv = StrField(v, "driver") == "wall" ? "wall" : "gmt";
+                    cfg.Sources.Add(new SourceConfig
+                    {
+                        Name = nm, Type = "modbus-tcp", Driver = drv, Host = host, Port = port, Mac = mac, TimeoutMs = 1000,
+                        Scales = new List<ScaleConfig> { new ScaleConfig { Name = nm, Address = unit } }
+                    });
+                    i++;
+                }
+            }
+            cfg.Save(Program.ConfigPath);
+            return "Saved. " + Program.Reload(false) + ".";
         }
 
         static string ReadBody(NetworkStream st, string head)

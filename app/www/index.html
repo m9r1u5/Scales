@@ -180,6 +180,7 @@
       <div id="cfFields">
       <label>Protocol
         <select id="cfType">
+          <option value="network">Each vat has its own network display (IP address)</option>
           <option value="serial">Modbus RTU – RS485 (COM port)</option>
           <option value="modbus-tcp">Modbus TCP (network)</option>
           <option value="tcp-rtu">Modbus RTU over TCP (RS485-to-Ethernet, transparent)</option>
@@ -202,7 +203,17 @@
         <label>IP address <input id="cfHost" placeholder="192.168.0.100" inputmode="decimal" autocomplete="off"></label>
         <label>Port <input id="cfPort" placeholder="502" inputmode="numeric" autocomplete="off"></label>
       </div>
-      <div class="cf-hw">
+      <div class="cf-net">
+        <p class="small">One row per vat: the display's IP address, its MAC address (so the PC program can find it again if the IP changes), port 502 and Unit ID (normally 1).</p>
+        <div id="cfNet"></div>
+        <div class="btnrow">
+          <button id="cfNetAdd" class="btn">+ Add vat</button>
+          <button id="cfScan" class="btn">🔍 Scan network</button>
+        </div>
+        <p class="small" id="cfScanMsg"></p>
+        <div id="cfScanList"></div>
+      </div>
+      <div class="cf-line">
         <p class="small" id="cfAddrHelp">Address of each indicator (1–247). With Modbus TCP this is the Unit ID.</p>
         <div id="cfVats"></div>
         <button id="cfAdd" class="btn wide">+ Add vat</button>
