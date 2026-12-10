@@ -155,7 +155,33 @@
 
 <div class="modal" id="settings" hidden>
   <div class="sheet">
-    <h2>Settings</h2>
+    <h2>Settings <span class="lockstate" id="lockState"></span></h2>
+
+    <!-- admin gate: everything below needs the admin password (same as DS3) -->
+    <div id="gate" class="lockbox" hidden>
+      <div id="gLogin">
+        <h3 class="sub">🔒 Admin password</h3>
+        <p class="small">Settings are protected. Enter the admin password.</p>
+        <input id="gPw" type="password" placeholder="Admin password" autocomplete="current-password">
+        <button id="gUnlock" class="btn primary wide">Unlock</button>
+      </div>
+      <div id="gCreate">
+        <h3 class="sub">🔒 Create an admin password</h3>
+        <p class="small">It protects the settings on the PC and on every phone. You'll need it each time you open Settings. Minimum 4 characters.</p>
+        <input id="gNew1" type="password" placeholder="New admin password" autocomplete="new-password">
+        <input id="gNew2" type="password" placeholder="Type it again" autocomplete="new-password" style="margin-top:8px">
+        <button id="gCreateBtn" class="btn primary wide">Create password</button>
+      </div>
+      <div id="gNone">
+        <h3 class="sub">🔒 Settings are locked</h3>
+        <p class="small">No admin password has been made yet. Create it on the PC first: open ⚙ Settings in the Scales screen on the PC.</p>
+      </div>
+      <p class="small" id="gMsg"></p>
+      <button id="gAddr" class="link">Can't connect? Change the PC address</button>
+    </div>
+    <p class="small" id="lockNote"></p>
+
+    <div id="localBox" hidden>
     <label>Bridge address (the PC reading the indicators)
       <input id="inUrl" placeholder="192.168.1.20:8090" inputmode="url" autocomplete="off">
     </label>
@@ -167,16 +193,10 @@
     </div>
     <p class="small" id="testResult"></p>
     <hr>
+    </div>
     <div id="connBox" hidden>
       <h3 class="sub">Connection</h3>
       <p class="small" id="connRunning"></p>
-      <div id="cfLock" class="lockbox" hidden>
-        <p class="small" id="cfLockMsg">Enter the admin password to change the connection.</p>
-        <div class="btnrow">
-          <input id="cfPw" type="password" placeholder="Admin password" autocomplete="off">
-          <button id="cfUnlock" class="btn primary">Unlock</button>
-        </div>
-      </div>
       <div id="cfFields">
       <label>Protocol
         <select id="cfType">
@@ -228,32 +248,32 @@
       <button id="cfSave" class="btn primary wide">Save connection</button>
       </div>
       <p class="small" id="cfResult"></p>
-      <div id="cfAdmin" hidden>
-        <h3 class="sub" style="margin-top:12px">Admin password for phones</h3>
-        <p class="small" id="cfAdminState"></p>
-        <div class="btnrow">
-          <input id="cfNewPw" type="password" placeholder="New password (min 4)" autocomplete="new-password">
-          <button id="cfSetPw" class="btn">Set</button>
-        </div>
+      <div id="cfAdmin">
+        <h3 class="sub" style="margin-top:12px">Change admin password</h3>
+        <p class="small">Used on the PC and on every phone to open Settings.</p>
+        <input id="cfNewPw" type="password" placeholder="New password (min 4)" autocomplete="new-password">
+        <input id="cfNewPw2" type="password" placeholder="Type it again" autocomplete="new-password" style="margin-top:8px">
+        <button id="cfSetPw" class="btn wide">Change password</button>
         <p class="small" id="cfAdminResult"></p>
       </div>
       <hr>
     </div>
+    <div id="vatsBox" hidden>
     <h3 class="sub">Vats</h3>
     <p class="small" id="vatsNote">Name, size and picture for each vat. Capacity is the full weight of product the vat holds; density (kg/L) turns kg into litres – leave 0 to hide litres.</p>
-    <div id="vatsLock" class="lockbox" hidden>
-      <p class="small">Enter the admin password above (Connection → Unlock) to change the vats.</p>
-    </div>
     <div id="vatRows"></div>
     <button id="btnVats" class="btn primary wide">Save vats</button>
     <p class="small" id="vatsResult"></p>
     <hr>
+    </div>
+    <div id="aboutBox" hidden>
     <div class="about">
       <div>Version <b id="ver"></b></div>
       <button id="btnUpdate" class="btn">Update</button>
     </div>
     <p class="small" id="updResult"></p>
     <p class="small">Read only. This app cannot change any settings or calibration on the indicators.</p>
+    </div>
     <button id="btnClose" class="btn wide">Close</button>
   </div>
 </div>

@@ -92,24 +92,34 @@ namespace ScalesBridge
                         bool local = c.Client.RemoteEndPoint is IPEndPoint rep && IPAddress.IsLoopback(rep.Address);
                         if (method == "GET" && path == "/api/config")
                         {
-                            Send(st, 200, "application/json", ConfigJson(local));
+                            // the settings themselves are only sent after the admin password (POST /api/unlock)
+                            Send(st, 200, "application/json", JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, object> { { "hasPassword", Admin.HasPassword }, { "isPc", local } }, CfgOpts));
                             continue;
                         }
                         string ip = c.Client.RemoteEndPoint is IPEndPoint rip ? rip.Address.ToString() : "?";
                         if (method == "POST" && path == "/api/unlock")
                         {
-                            var why = Admin.Check(ip, JsonField(ReadBody(st, head), "password"));
-                            Send(st, 200, "application/json", JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, object> { { "ok", why == null }, { "message", why ?? "Unlocked" } }));
+                            var why = Auth(local, ip, ReadBody(st, head));
+                            object res = why == null ? (object)ConfigData(local) : new Dictionary<string, object> { { "ok", false }, { "message", why } };
+                            Send(st, 200, "application/json", JsonSerializer.SerializeToUtf8Bytes(res, CfgOpts));
                             continue;
                         }
                         if (method == "POST" && path == "/api/admin-password")
                         {
                             var body = ReadBody(st, head);
                             string msg; bool ok = false;
-                            if (!local) msg = "The admin password can only be set on the PC.";
+                            // changing it needs the current password (on the PC too); the first one can only be made on the PC
+                            string why = Admin.HasPassword ? Admin.Check(ip, JsonField(body, "password")) : (local ? null : "Create the admin password on the PC first.");
+                            if (why != null) msg = why;
                             else
                             {
-                                try { var pw = JsonField(body, "password"); Admin.Set(pw); ok = true; msg = string.IsNullOrEmpty(pw) ? "Password removed – phones can no longer change the connection." : "Admin password saved."; }
+                                try
+                                {
+                                    var pw = JsonField(body, "newPassword");
+                                    if (string.IsNullOrEmpty(pw)) throw new Exception("Type the new password");
+                                    bool isNew = !Admin.HasPassword;
+                                    Admin.Set(pw); ok = true; msg = isNew ? "Admin password created." : "Admin password changed.";
+                                }
                                 catch (Exception ex) { msg = ex.Message; }
                             }
                             Send(st, 200, "application/json", JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, object> { { "ok", ok }, { "message", msg } }));
@@ -118,7 +128,7 @@ namespace ScalesBridge
                         if (method == "POST" && path == "/api/scan")
                         {
                             var body = ReadBody(st, head);
-                            string why = local ? null : Admin.Check(ip, JsonField(body, "password"));
+                            string why = Auth(local, ip, body);
                             object res;
                             if (why != null) res = new Dictionary<string, object> { { "ok", false }, { "message", why } };
                             else
@@ -160,7 +170,7 @@ namespace ScalesBridge
                         {
                             var body = ReadBody(st, head);
                             string msg; bool ok = false;
-                            string why = local ? null : Admin.Check(ip, JsonField(body, "password"));
+                            string why = Auth(local, ip, body);
                             if (why != null) msg = why;
                             else
                             {
@@ -185,7 +195,7 @@ namespace ScalesBridge
                         {
                             var body = ReadBody(st, head);
                             string msg; bool ok = false;
-                            string why = local ? null : Admin.Check(ip, JsonField(body, "password"));
+                            string why = Auth(local, ip, body);
                             if (why != null) msg = why;
                             else
                             {
@@ -205,6 +215,8 @@ namespace ScalesBridge
                         if (method == "POST" && path == "/api/label")
                         {
                             var body = ReadBody(st, head);
+                            var lwhy = Auth(local, ip, body);
+                            if (lwhy != null) { Send(st, 200, "application/json", JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, object> { { "ok", false }, { "message", lwhy } })); continue; }
                             try
                             {
                                 using (var doc = JsonDocument.Parse(body))
@@ -240,7 +252,7 @@ namespace ScalesBridge
 
         static readonly JsonSerializerOptions CfgOpts = new JsonSerializerOptions { PropertyNameCaseInsensitive = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
-        static byte[] ConfigJson(bool local)
+        static Dictionary<string, object> ConfigData(bool local)
         {
             var saved = Program.SavedConfig();
             var src = saved != null && saved.Sources.Count > 0 ? saved.Sources[0] : null;
@@ -264,7 +276,9 @@ namespace ScalesBridge
                 for (int i = 0; i < 6; i++) vats.Add(new Dictionary<string, object> { { "host", "" }, { "port", 502 }, { "mac", "" }, { "unit", 1 }, { "driver", "gmt" } });
             var d = new Dictionary<string, object>
             {
-                { "canEdit", local },
+                { "ok", true },
+                { "message", "Unlocked" },
+                { "canEdit", true },
                 { "isPc", local },
                 { "hasPassword", Admin.HasPassword },
                 { "comPorts", Program.ComPorts() },
@@ -275,7 +289,7 @@ namespace ScalesBridge
                 { "lineError", string.Join("; ", Program.Pollers.Select(p => p.LineError).Where(x => !string.IsNullOrEmpty(x)).Distinct()) },
                 { "running", Program.DemoMode ? "Demo mode (" + Program.DemoReason + ")" : "Reading the indicators" }
             };
-            return JsonSerializer.SerializeToUtf8Bytes(d, CfgOpts);
+            return d;
         }
 
         static string SaveConfig(string body)
@@ -425,6 +439,13 @@ namespace ScalesBridge
         {
             JsonElement x;
             return e.TryGetProperty(name, out x) && x.ValueKind == JsonValueKind.String ? x.GetString() : "";
+        }
+
+        /// <summary>null when allowed, otherwise why not. With a password set it is always needed – on the PC too (same as DS3).</summary>
+        static string Auth(bool local, string ip, string body)
+        {
+            if (Admin.HasPassword) return Admin.Check(ip, JsonField(body, "password"));
+            return local ? null : "No admin password yet – create it in Settings on the PC first.";
         }
 
         static string JsonField(string body, string name)
