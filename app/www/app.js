@@ -687,10 +687,13 @@
   }
   function closeSettings() { adminPw = ''; cfg = null; $('settings').hidden = true; }
   async function unlockWith(pw) {
-    const j = await post('/api/unlock', { password: pw });
+    let j = await post('/api/unlock', { password: pw });
     if (!j.ok) return j.message || 'Wrong admin password.';
     adminPw = pw;
+    // an older PC program sends the settings separately – fetch them the old way
+    if (!j.mode && !j.source) { try { const o = await fetchJson(baseUrl(bridgeUrl) + '/api/config', 4000); if (o.source || o.mode) j = Object.assign({}, o, { ok: true }); } catch (e) { } }
     fillConn(j);
+    if (!j.mode && !j.source) $('cfResult').textContent = '⚠ The PC program is out of date – press Update below (or U in the PC program window).';
     renderVatSettings();
     showOnly(['localBox', 'connBox', 'vatsBox', 'aboutBox']);
     $('lockState').textContent = '🔓 unlocked';
@@ -833,7 +836,11 @@
   $('cfAdd').onclick = () => { const last = +cfVats[cfVats.length - 1] || 0; cfVats.push(String(Math.min(247, last + 1))); renderVatRows(false); };
   $('cfType').onchange = showConnFields;
   async function refreshConn() {
-    try { const j = await post('/api/unlock', { password: adminPw }); if (j.ok) { fillConn(j); renderVatSettings(); } } catch (e) { }
+    try {
+      let j = await post('/api/unlock', { password: adminPw });
+      if (j.ok && !j.mode && !j.source) { try { const o = await fetchJson(baseUrl(bridgeUrl) + '/api/config', 4000); if (o.source || o.mode) j = Object.assign({}, o, { ok: true }); } catch (e) { } }
+      if (j.ok) { fillConn(j); renderVatSettings(); }
+    } catch (e) { }
   }
   function fillConn(j) {
     {
